@@ -6,13 +6,14 @@ import '../theme.dart' show formatCount;
 import 'capsule.dart';
 import 'pager.dart';
 
-/// 个人主页的分类。顺序与微博 App 一致：关于 / 微博 / 相册 / 精选 / 视频。
+/// 个人主页的分类。顺序与微博 App 一致：关于 / 微博 / 相册 / 精选 / 视频 / 赞过。
 enum ProfileTab {
   about('关于'),
   weibo('微博'),
   album('相册'),
   featured('精选'),
-  video('视频');
+  video('视频'),
+  likes('赞过');
 
   const ProfileTab(this.label);
 
@@ -120,8 +121,8 @@ class ProfileTabBar extends StatelessWidget {
               height: 40,
               scrollable: true,
               expand: true,
-              minSegmentWidth: 48,
-              segmentHorizontalPadding: 18,
+              minSegmentWidth: 38,
+              segmentHorizontalPadding: 10,
             ),
           ),
         ),

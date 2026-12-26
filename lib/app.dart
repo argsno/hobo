@@ -81,7 +81,7 @@ class _HoboAppState extends State<HoboApp> {
     _hue = HueCycleDriver(paused: _huePaused, recover: _scrollGate.reset);
     _hue.addListener(_onHueTick);
     widget.settings.addListener(_onSettingsChanged);
-    PredictiveBack.enabled = widget.settings.predictiveBack;
+    PredictiveBack.enabled = _effectivePredictiveBack;
     _refreshImageMonet();
     _syncHueCycle();
     _ensureBackgroundSeed();
@@ -143,17 +143,28 @@ class _HoboAppState extends State<HoboApp> {
 
   /// 最近一次由路由通知上报的「框架能否自行响应返回」，供国产 ROM 边缘避让同步。
   bool _canHandlePop = false;
+  bool _systemDisableAnimations = false;
+
+  bool get _effectivePredictiveBack =>
+      widget.settings.predictiveBack &&
+      !widget.settings.reduceMotion &&
+      !_systemDisableAnimations;
+
+  void _syncPredictiveBackState() {
+    final effective = _effectivePredictiveBack;
+    PredictiveBack.enabled = effective;
+    PredictiveBackCompat.sync(
+      enabled: effective,
+      canPop: _canHandlePop,
+    );
+  }
 
   void _onSettingsChanged() {
     _refreshImageMonet();
     _syncHueCycle();
     if (!widget.settings.backgroundMonet) _seedTriedPath = '';
     _ensureBackgroundSeed();
-    PredictiveBack.enabled = widget.settings.predictiveBack;
-    PredictiveBackCompat.sync(
-      enabled: widget.settings.predictiveBack,
-      canPop: _canHandlePop,
-    );
+    _syncPredictiveBackState();
   }
 
   bool _onNavigationNotification(NavigationNotification notification) {
@@ -164,10 +175,7 @@ class _HoboAppState extends State<HoboApp> {
         SystemNavigator.setFrameworkHandlesBack(notification.canHandlePop),
       );
     }
-    PredictiveBackCompat.sync(
-      enabled: widget.settings.predictiveBack,
-      canPop: notification.canHandlePop,
-    );
+    _syncPredictiveBackState();
     return true;
   }
 
@@ -216,6 +224,7 @@ class _HoboAppState extends State<HoboApp> {
     final uiStyle = settings.uiStyle;
     final pureBlack = settings.pureBlack;
     final contrastLevel = settings.contrastLevel;
+    final m3Glass = settings.m3GlassConfig;
     final configured = settings.accentColor;
     final style = settings.activeColorStyle;
     final backdrop = storedImageExists(settings.backgroundImagePath);
@@ -228,6 +237,7 @@ class _HoboAppState extends State<HoboApp> {
         uiStyle: uiStyle,
         contrastLevel: contrastLevel.value,
         pureBlack: pureBlack,
+        m3Glass: m3Glass,
         backdrop: backdrop,
       );
     }
@@ -248,8 +258,11 @@ class _HoboAppState extends State<HoboApp> {
     }
     // 字号与字重由 PrismApp 的独立作用域驱动，不放进 ThemeData 缓存键，
     // 避免调节滑块时触发全屏 ThemeCrossFade 截屏过渡。
+    final glassKey = uiStyle == UiStyle.material3 && backdrop
+        ? '-${m3Glass.mode.indexValue}-${(m3Glass.opacity * 100).round()}'
+        : '';
     final key =
-        '${brightness.name}-${uiStyle.index}-$argb-${style.index}-${contrastLevel.index}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}-${exactAccent?.toARGB32() ?? 0}';
+        '${brightness.name}-${uiStyle.index}-$argb-${style.index}-${contrastLevel.index}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}-${exactAccent?.toARGB32() ?? 0}$glassKey';
     if (_themes.length > 16) _themes.clear();
     return _themes.putIfAbsent(
       key,
@@ -260,6 +273,7 @@ class _HoboAppState extends State<HoboApp> {
         uiStyle: uiStyle,
         contrastLevel: contrastLevel.value,
         pureBlack: pureBlack,
+        m3Glass: m3Glass,
         exactAccent: exactAccent,
         backdrop: backdrop,
       ),
@@ -274,10 +288,14 @@ class _HoboAppState extends State<HoboApp> {
     UiStyle uiStyle = UiStyle.prism,
     double contrastLevel = 0.0,
     bool pureBlack = false,
+    M3GlassConfig m3Glass = M3GlassConfig.subtle,
     bool backdrop = false,
   }) {
+    final glassKey = uiStyle == UiStyle.material3 && backdrop
+        ? '-${m3Glass.mode.indexValue}-${(m3Glass.opacity * 100).round()}'
+        : '';
     final key =
-        '${brightness.name}-${uiStyle.index}-${style.index}-${contrastLevel.toStringAsFixed(1)}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}';
+        '${brightness.name}-${uiStyle.index}-${style.index}-${contrastLevel.toStringAsFixed(1)}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}$glassKey';
     final cached = _cycleThemes[key];
     if (cached != null && cached.step == step) return cached.theme;
     final theme = hoboTheme(
@@ -287,6 +305,7 @@ class _HoboAppState extends State<HoboApp> {
       uiStyle: uiStyle,
       contrastLevel: contrastLevel,
       pureBlack: pureBlack,
+      m3Glass: m3Glass,
       backdrop: backdrop,
     );
     if (_cycleThemes.length > 8) _cycleThemes.clear();
@@ -336,6 +355,9 @@ class _HoboAppState extends State<HoboApp> {
               uiStyle: settings.uiStyle,
               pureBlack: settings.pureBlack,
               contrastLevel: settings.contrastLevel,
+              m3Glass: settings.m3GlassConfig,
+              m3DockLayout: settings.m3DockLayout,
+              hasBackdrop: storedImageExists(settings.backgroundImagePath),
               // 色相循环每 600ms 换一次主题：这时不能让主题过渡把上一帧截图
               // 叠在新主题上淡出——那层全屏快照正好压在滚动内容上，就是拖影。
               themeCrossFade:
@@ -351,9 +373,17 @@ class _HoboAppState extends State<HoboApp> {
               // prism_ui 的顶栏与底栏都从 ViewScope 判断是不是手机布局，少了它会直接断言。
               builder: (context, child) {
                 final size = MediaQuery.sizeOf(context);
-                final reduceMotion =
-                    (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
-                    settings.reduceMotion;
+                final sysDisable =
+                    MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+                if (sysDisable != _systemDisableAnimations) {
+                  _systemDisableAnimations = sysDisable;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _syncPredictiveBackState();
+                  });
+                }
+                final reduceMotion = sysDisable || settings.reduceMotion;
+                final effectivePredictive =
+                    settings.predictiveBack && !reduceMotion;
                 final overlayStyle = hoboSystemUiOverlayStyle(
                   Theme.of(context).brightness,
                 );
@@ -392,12 +422,13 @@ class _HoboAppState extends State<HoboApp> {
                                 alignment: Alignment.topLeft,
                                 children: [
                                   const HoboAppBackground(),
-                                  // 原生让出边缘时由这里接管；原生可用或开关关闭时完全不碰指针。
+                                  // 原生让出边缘时由这里接管；原生可用、开关关闭或减少动效时完全不碰指针。
                                   PredictiveBackEdgeDetector(
                                     armed:
                                         armed &&
-                                        settings.predictiveBack &&
+                                        effectivePredictive &&
                                         hoboIsAndroid,
+                                    canFallbackPop: _canHandlePop,
                                     child: child ?? const SizedBox.shrink(),
                                   ),
                                 ],

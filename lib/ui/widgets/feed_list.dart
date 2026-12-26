@@ -53,10 +53,29 @@ class FeedController extends ChangeNotifier {
   String? newItemsDividerBeforeId;
   int lastNewCount = 0;
 
+  /// 当刷新与旧列表之间超过自动补齐页数上限仍无重叠（存在时间断档）时，
+  /// 记录断档位置与独立游标，供用户点按「继续补齐」无缝衔接，避免中间博文丢失。
+  String? gapBeforeId;
+  String? gapCursor;
+  int gapPage = 1;
+  bool loadingGap = false;
+  bool get hasGap => gapBeforeId != null && (gapCursor?.isNotEmpty ?? false || _paged != null);
+
+  /// 刷新断档时自动向前多拉取的最大补充页数（含首屏最多 1 + 5 = 6 页）。
+  static const int maxAutoGapPages = 5;
+
+  /// 用户点击断档提示条时单次补齐的最大页数。
+  static const int manualGapBatchPages = 3;
+
   void clearNewItemsDivider() {
-    if (newItemsDividerBeforeId == null && lastNewCount == 0) return;
+    if (newItemsDividerBeforeId == null && lastNewCount == 0 && gapBeforeId == null) {
+      return;
+    }
     newItemsDividerBeforeId = null;
     lastNewCount = 0;
+    gapBeforeId = null;
+    gapCursor = null;
+    gapPage = 1;
     _notify();
   }
 
@@ -120,19 +139,87 @@ class FeedController extends ChangeNotifier {
       final oldItems = List<Status>.of(items);
       final freshAll = _dedupeList(page.items);
       if (keepPreviousOnRefresh && oldItems.isNotEmpty) {
-        final merged = mergeRefreshedStatuses(oldItems, freshAll);
+        final oldIds = <String>{
+          for (final s in oldItems)
+            if (s.id.isNotEmpty) s.id,
+        };
+        final collected = List<Status>.of(freshAll);
+        final collectedIds = <String>{
+          for (final s in collected)
+            if (s.id.isNotEmpty) s.id,
+        };
+        var hasOverlap = collected.any(
+          (s) => s.id.isNotEmpty && oldIds.contains(s.id),
+        );
+        var nextCursor = page.sinceId;
+        var currentPage = 1;
+        var reachedEnd = paged != null
+            ? page.hasMore == false || page.items.isEmpty
+            : nextCursor == null || nextCursor.isEmpty || page.items.isEmpty;
+
+        // 断档自动补齐：比如上次刷新在 11:00，本次 23:00 刷新只拿到 19:00 之后的第 1 页时，
+        // 若与旧列表毫无重叠，自动继续往旧方向拉取最多 maxAutoGapPages 页直到衔接上。
+        for (var round = 0;
+            !hasOverlap && !reachedEnd && round < maxAutoGapPages;
+            round++) {
+          final prevCursor = nextCursor;
+          FeedPage extra;
+          try {
+            extra = paged != null
+                ? await paged(currentPage + 1, force: true)
+                : await _loader!(nextCursor, force: true);
+          } on Object {
+            break;
+          }
+          if (extra.items.isEmpty) {
+            reachedEnd = true;
+            break;
+          }
+          var addedAny = false;
+          for (final s in extra.items) {
+            if (s.id.isNotEmpty && oldIds.contains(s.id)) {
+              hasOverlap = true;
+            }
+            if (s.id.isEmpty || collectedIds.add(s.id)) {
+              collected.add(s);
+              addedAny = true;
+            }
+          }
+          if (paged != null) {
+            currentPage += 1;
+            if (extra.hasMore == false) reachedEnd = true;
+          } else {
+            nextCursor = extra.sinceId;
+            if (nextCursor == null ||
+                nextCursor.isEmpty ||
+                (nextCursor == prevCursor && !addedAny)) {
+              reachedEnd = true;
+            }
+          }
+        }
+
+        final merged = mergeRefreshedStatuses(oldItems, collected);
         items
           ..clear()
           ..addAll(merged.items);
         newItemsDividerBeforeId = merged.dividerBeforeId;
         lastNewCount = merged.newCount;
-        // 仅在旧内容完全为空或新首屏本来就能衔接续页时覆盖游标，防止丢掉旧列表后面的续页锚点。
+
+        if (!merged.hasOverlap && !reachedEnd && merged.dividerBeforeId != null) {
+          gapBeforeId = merged.dividerBeforeId;
+          gapCursor = paged != null ? '${currentPage + 1}' : nextCursor;
+          gapPage = currentPage;
+        } else {
+          gapBeforeId = null;
+          gapCursor = null;
+          gapPage = 1;
+        }
+
+        // 仅在旧内容完全为空或新首屏本来就能衔接续页时覆盖底部游标，防止丢掉旧列表后面的续页锚点。
         if (_cursor == null || merged.newCount == 0) {
-          _page = 1;
-          _cursor = page.sinceId ?? _cursor;
-          atEnd = paged != null
-              ? page.hasMore == false || page.items.isEmpty
-              : page.sinceId == null || page.items.isEmpty;
+          _page = currentPage;
+          _cursor = nextCursor ?? _cursor;
+          atEnd = reachedEnd;
         }
       } else {
         items
@@ -140,6 +227,9 @@ class FeedController extends ChangeNotifier {
           ..addAll(freshAll);
         newItemsDividerBeforeId = null;
         lastNewCount = 0;
+        gapBeforeId = null;
+        gapCursor = null;
+        gapPage = 1;
         _page = 1;
         _cursor = page.sinceId;
         atEnd = paged != null
@@ -151,6 +241,93 @@ class FeedController extends ChangeNotifier {
     } finally {
       loading = false;
       refreshing = false;
+      _notify();
+    }
+  }
+
+  /// 手动补齐断档：从 [gapCursor] 继续往旧方向拉取并插回 [gapBeforeId] 之前，直到与旧列表重叠。
+  Future<void> loadGap() async {
+    final anchorId = gapBeforeId;
+    if (loading || loadingGap || anchorId == null) return;
+    final paged = _paged;
+    var cursor = gapCursor;
+    if (paged == null && (cursor == null || cursor.isEmpty)) return;
+    loadingGap = true;
+    error = null;
+    _notify();
+    try {
+      final anchorIdx = items.indexWhere((s) => s.id == anchorId);
+      final oldIds = <String>{
+        if (anchorIdx >= 0)
+          for (final s in items.skip(anchorIdx))
+            if (s.id.isNotEmpty) s.id,
+      };
+      final existingHeadIds = <String>{
+        if (anchorIdx >= 0)
+          for (final s in items.take(anchorIdx))
+            if (s.id.isNotEmpty) s.id,
+      };
+      final insertBatch = <Status>[];
+      var hasOverlap = false;
+      var currentPage = gapPage;
+      var reachedEnd = false;
+
+      for (var round = 0;
+          !hasOverlap && !reachedEnd && round < manualGapBatchPages;
+          round++) {
+        final prevCursor = cursor;
+        final extra = paged != null
+            ? await paged(currentPage + 1, force: true)
+            : await _loader!(cursor, force: true);
+        if (extra.items.isEmpty) {
+          reachedEnd = true;
+          break;
+        }
+        var addedAny = false;
+        for (final s in extra.items) {
+          if (s.id.isNotEmpty && oldIds.contains(s.id)) {
+            hasOverlap = true;
+            continue;
+          }
+          if (s.id.isEmpty || existingHeadIds.add(s.id)) {
+            insertBatch.add(s);
+            addedAny = true;
+          }
+        }
+        if (paged != null) {
+          currentPage += 1;
+          if (extra.hasMore == false) reachedEnd = true;
+        } else {
+          cursor = extra.sinceId;
+          if (cursor == null ||
+              cursor.isEmpty ||
+              (cursor == prevCursor && !addedAny)) {
+            reachedEnd = true;
+          }
+        }
+      }
+
+      if (insertBatch.isNotEmpty) {
+        final insertAt = items.indexWhere((s) => s.id == anchorId);
+        if (insertAt >= 0) {
+          items.insertAll(insertAt, insertBatch);
+        } else {
+          items.addAll(insertBatch);
+        }
+        lastNewCount += insertBatch.length;
+      }
+      if (hasOverlap || reachedEnd) {
+        gapBeforeId = null;
+        gapCursor = null;
+        gapPage = 1;
+      } else {
+        gapCursor = paged != null ? '${currentPage + 1}' : cursor;
+        gapPage = currentPage;
+      }
+    } on Object catch (e) {
+      error = e.toString();
+    } finally {
+      loadingGap = false;
       _notify();
     }
   }
@@ -361,6 +538,7 @@ class _StatusListState extends State<StatusList> {
   ScrollController? _ownedScroll;
   double _lastPixels = 0;
   bool _loadMoreQueued = false;
+  final Set<String> _expandedCollapsedIds = {};
 
   ScrollController get _scroll => widget.scrollController ?? (_ownedScroll ??= ScrollController());
 
@@ -453,15 +631,22 @@ class _StatusListState extends State<StatusList> {
       }
     }
     final List<Status> visibleItems;
+    final evalMap = <String, BlockEvalResult>{};
     if (matcher.isActive) {
       final filtered = <Status>[];
       for (final status in controller.items) {
-        if (matcher.shouldBlockStatus(status)) {
-          final hitRuleId = matcher.matchedBlackRuleIdForStatus(status);
-          if (hitRuleId != null && blockList != null) {
-            blockList.recordHit(hitRuleId, status.id);
+        final eval = matcher.evaluateStatus(status);
+        if (eval.shouldHide) {
+          if (eval.ruleId != null && blockList != null) {
+            blockList.recordHit(eval.ruleId!, status.id);
           }
           continue;
+        }
+        if (eval.ruleId != null && blockList != null) {
+          blockList.recordHit(eval.ruleId!, status.id);
+        }
+        if (status.id.isNotEmpty && eval.action != null) {
+          evalMap[status.id] = eval;
         }
         filtered.add(status);
       }
@@ -492,13 +677,13 @@ class _StatusListState extends State<StatusList> {
               ? pageTopInset(context)
               : padding.top),
       child: hasHeader
-          ? _buildWithHeader(controller, visibleItems, padding, selection, matcher)
+          ? _buildWithHeader(controller, visibleItems, padding, selection, matcher, evalMap)
           : visibleItems.isEmpty
           ? _EmptyScrollable(
               padding: padding,
               child: _empty(controller),
             )
-          : _buildList(controller, visibleItems, padding, selection, matcher),
+          : _buildList(controller, visibleItems, padding, selection, matcher, evalMap),
     );
   }
 
@@ -519,6 +704,7 @@ class _StatusListState extends State<StatusList> {
     EdgeInsets padding,
     Object? selection,
     BlockMatcher matcher,
+    Map<String, BlockEvalResult> evalMap,
   ) {
     final header = widget.headerSliver!;
     final sliver = controller.loading && controller.items.isEmpty
@@ -535,8 +721,14 @@ class _StatusListState extends State<StatusList> {
             padding: padding,
             sliver: SliverList.builder(
               itemCount: widget.leading.length + visibleItems.length + 1,
-              itemBuilder: (context, index) =>
-                  _itemAt(controller, visibleItems, index, selection, matcher),
+              itemBuilder: (context, index) => _itemAt(
+                controller,
+                visibleItems,
+                index,
+                selection,
+                matcher,
+                evalMap,
+              ),
             ),
           );
     return NotificationListener<ScrollNotification>(
@@ -559,6 +751,7 @@ class _StatusListState extends State<StatusList> {
     int index,
     Object? selection,
     BlockMatcher matcher,
+    Map<String, BlockEvalResult> evalMap,
   ) {
     final leadingCount = widget.leading.length;
     if (index < leadingCount) return widget.leading[index];
@@ -570,6 +763,9 @@ class _StatusListState extends State<StatusList> {
       );
     }
     final status = visibleItems[itemIndex];
+    final showGap =
+        controller.gapBeforeId != null &&
+        controller.gapBeforeId == status.id;
     final showNewDivider =
         controller.newItemsDividerBeforeId != null &&
         controller.newItemsDividerBeforeId == status.id;
@@ -579,6 +775,11 @@ class _StatusListState extends State<StatusList> {
         widget.lastReadBeforeId == status.id;
     final quotedBlocked =
         status.retweeted != null && matcher.shouldBlockQuoted(status.retweeted!);
+    final eval = evalMap[status.id];
+    final isCollapsed =
+        (eval?.shouldCollapse ?? false) &&
+        !_expandedCollapsedIds.contains(status.id);
+    final isHighlighted = eval?.shouldHighlight ?? false;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       // 按 id 复用 State：刷新后按位置复用会把按压态、图片、动画串到别的微博上。
@@ -586,17 +787,37 @@ class _StatusListState extends State<StatusList> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (showGap)
+            GapLoadDivider(
+              loading: controller.loadingGap,
+              onTap: controller.loadGap,
+            ),
           if (showNewDivider)
             NewContentDivider(
               newCount: controller.lastNewCount,
+              hasGap: showGap,
               onTap: controller.clearNewItemsDivider,
             )
           else if (showLastRead)
             const LastReadDivider(),
-          StatusCard(
-            status: status,
-            selected: selection != null && selection == status.id,
-            quotedBlocked: quotedBlocked,
+          if (isCollapsed)
+            HoboCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              onPressed: () =>
+                  setState(() => _expandedCollapsedIds.add(status.id)),
+              child: Text(
+                '已折叠（${eval?.reason ?? '命中过滤规则'}）· 点按临时展开',
+                style: AppTextStyle.caption1.of(context).copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          else
+            StatusCard(
+              status: status,
+              selected: selection != null && selection == status.id,
+              highlighted: isHighlighted,
+              quotedBlocked: quotedBlocked,
             hiddenSuperTopicId: widget.hiddenSuperTopicId,
             onOpen: () => widget.onOpenStatus?.call(status),
             onOpenQuoted: quotedBlocked ? null : widget.onOpenStatus,
@@ -629,6 +850,7 @@ class _StatusListState extends State<StatusList> {
     EdgeInsets padding,
     Object? selection,
     BlockMatcher matcher,
+    Map<String, BlockEvalResult> evalMap,
   ) {
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
@@ -641,8 +863,14 @@ class _StatusListState extends State<StatusList> {
           parent: ClampingScrollPhysics(),
         ),
         itemCount: widget.leading.length + visibleItems.length + 1,
-        itemBuilder: (context, index) =>
-            _itemAt(controller, visibleItems, index, selection, matcher),
+        itemBuilder: (context, index) => _itemAt(
+          controller,
+          visibleItems,
+          index,
+          selection,
+          matcher,
+          evalMap,
+        ),
       ),
     );
   }
@@ -652,14 +880,25 @@ class _StatusListState extends State<StatusList> {
 ///
 /// - 新鲜条目中未在旧列表出现的放在最前面；
 /// - 旧列表全部保留，并用新鲜数据同步同一条微博的互动计数/点赞态；
+/// - 返回 `hasOverlap` 标识新旧列表是否已衔接（若为 false 则说明中间存在时间断档）；
 /// - 若存在新增条目，返回旧列表首条的 id 作为「以下是上次看到的内容」分割锚点。
-({List<Status> items, String? dividerBeforeId, int newCount})
+({List<Status> items, String? dividerBeforeId, int newCount, bool hasOverlap})
 mergeRefreshedStatuses(List<Status> oldItems, List<Status> freshItems) {
   if (oldItems.isEmpty) {
-    return (items: freshItems, dividerBeforeId: null, newCount: 0);
+    return (
+      items: freshItems,
+      dividerBeforeId: null,
+      newCount: 0,
+      hasOverlap: true,
+    );
   }
   if (freshItems.isEmpty) {
-    return (items: oldItems, dividerBeforeId: null, newCount: 0);
+    return (
+      items: oldItems,
+      dividerBeforeId: null,
+      newCount: 0,
+      hasOverlap: true,
+    );
   }
   final freshById = <String, Status>{
     for (final s in freshItems)
@@ -669,6 +908,9 @@ mergeRefreshedStatuses(List<Status> oldItems, List<Status> freshItems) {
     for (final s in oldItems)
       if (s.id.isNotEmpty) s.id,
   };
+  final hasOverlap = freshItems.any(
+    (s) => s.id.isNotEmpty && oldIds.contains(s.id),
+  );
   final newHead = <Status>[
     for (final s in freshItems)
       if (s.id.isEmpty || !oldIds.contains(s.id)) s,
@@ -677,28 +919,84 @@ mergeRefreshedStatuses(List<Status> oldItems, List<Status> freshItems) {
     for (final s in oldItems) freshById[s.id] ?? s,
   ];
   if (newHead.isEmpty) {
-    return (items: refreshedOld, dividerBeforeId: null, newCount: 0);
+    return (
+      items: refreshedOld,
+      dividerBeforeId: null,
+      newCount: 0,
+      hasOverlap: true,
+    );
   }
   final anchorId = refreshedOld.first.id;
   return (
     items: [...newHead, ...refreshedOld],
     dividerBeforeId: anchorId.isEmpty ? null : anchorId,
     newCount: newHead.length,
+    hasOverlap: hasOverlap,
   );
+}
+
+/// 当刷新与旧内容之间跨度较大、仍有未加载的中间微博时显示的补齐按钮。
+class GapLoadDivider extends StatelessWidget {
+  const GapLoadDivider({super.key, this.loading = false, this.onTap});
+
+  final bool loading;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return GestureDetector(
+      onTap: loading ? null : onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        margin: const EdgeInsets.only(top: 2, bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: ShapeDecoration(
+          color: scheme.primaryContainer.withValues(alpha: 0.45),
+          shape: AppShape.all(context.corner(AppCorner.md)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (loading) ...[
+              ActivityIndicator(size: 14, color: scheme.primary),
+              const SizedBox(width: 8),
+            ],
+            Text(
+              loading ? '正在补齐中间未读的微博…' : '中间还有未加载的微博，点击继续补齐',
+              style: AppTextStyle.caption1.of(context).copyWith(
+                fontSize: 12.5,
+                color: scheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// 「以下是上次看到的内容」分隔条：下拉刷新保留旧内容时插在新旧交界处。
 class NewContentDivider extends StatelessWidget {
-  const NewContentDivider({super.key, this.newCount = 0, this.onTap});
+  const NewContentDivider({
+    super.key,
+    this.newCount = 0,
+    this.hasGap = false,
+    this.onTap,
+  });
 
   final int newCount;
+  final bool hasGap;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     final line = scheme.primary.withValues(alpha: 0.35);
-    final label = newCount > 0 ? '新增 $newCount 条 · 以下是上次看到的内容' : '以下是上次看到的内容';
+    final label = hasGap
+        ? '已拉取 $newCount 条新微博 · 以下是上次看到的内容'
+        : (newCount > 0 ? '新增 $newCount 条 · 以下是上次看到的内容' : '以下是上次看到的内容');
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,

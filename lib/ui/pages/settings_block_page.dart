@@ -48,6 +48,7 @@ class _SettingsBlockPageState extends State<SettingsBlockPage> {
         label: result.label,
         isRegex: result.isRegex,
         isWhitelist: result.isWhitelist,
+        action: result.action,
       );
       showHoboToast(
         context,
@@ -65,8 +66,12 @@ class _SettingsBlockPageState extends State<SettingsBlockPage> {
 
   String? _ruleSubtitle(BlockRule r) {
     final parts = <String>[
-      if (r.type == BlockRuleType.user && r.label.isNotEmpty) 'UID ${r.value}',
+      if ((r.type == BlockRuleType.user ||
+              r.type == BlockRuleType.noRetweetUser) &&
+          r.label.isNotEmpty)
+        'UID ${r.value}',
       if (r.type == BlockRuleType.keyword && r.isRegex) '正则表达式',
+      if (!r.isWhitelist && r.action != BlockAction.hide) r.action.label,
       if (!r.isWhitelist && r.hitCount > 0) '已命中 ${r.hitCount} 次',
     ];
     return parts.isEmpty ? null : parts.join(' · ');
@@ -222,6 +227,31 @@ class _SettingsBlockPageState extends State<SettingsBlockPage> {
                   onChanged: settings.applyBlockPromoLinks,
                 ),
               ),
+              HoboRow(
+                title: '屏蔽空转发（原博已删除）',
+                subtitle: '隐藏被转发原博已删除或不可见的残留转发',
+                leading: const GlyphIcon(HoboGlyphs.delete, size: 20),
+                trailing: Switch(
+                  value: settings.blockEmptyRetweet,
+                  onChanged: settings.applyBlockEmptyRetweet,
+                ),
+              ),
+              HoboRow(
+                title: '屏蔽快转微博',
+                subtitle: '隐藏信息流中标注为「快转」的动态',
+                leading: const GlyphIcon(HoboGlyphs.repost, size: 20),
+                trailing: Switch(
+                  value: settings.blockFastRepost,
+                  onChanged: settings.applyBlockFastRepost,
+                ),
+              ),
+              HoboRow(
+                title: '微博线上黑名单',
+                subtitle: '查看并一键解除账号线上拉黑的用户',
+                leading: const GlyphIcon(HoboGlyphs.person, size: 20),
+                showChevron: true,
+                onPressed: () => openBlacklist(context),
+              ),
             ],
           ),
           Padding(
@@ -309,6 +339,7 @@ class _BlockRuleEditorDialogState extends State<_BlockRuleEditorDialog> {
   late BlockRuleType _type = widget.existing?.type ?? BlockRuleType.keyword;
   late bool _isWhitelist = widget.existing?.isWhitelist ?? false;
   late bool _isRegex = widget.existing?.isRegex ?? false;
+  late BlockAction _action = widget.existing?.action ?? BlockAction.hide;
   late final TextEditingController _value = TextEditingController(
     text: widget.existing?.value ?? '',
   );
@@ -344,6 +375,7 @@ class _BlockRuleEditorDialogState extends State<_BlockRuleEditorDialog> {
           label: _label.text.trim(),
           isRegex: _type == BlockRuleType.keyword && _isRegex,
           isWhitelist: _isWhitelist,
+          action: _isWhitelist ? BlockAction.hide : _action,
         );
     Navigator.of(context).pop(next);
   }
@@ -355,6 +387,8 @@ class _BlockRuleEditorDialogState extends State<_BlockRuleEditorDialog> {
       BlockRuleType.keyword => _isRegex ? '输入正则表达式，例如 抽奖|转发抽' : '输入要匹配的关键词',
       BlockRuleType.user => '输入用户 UID（推荐）或精确昵称',
       BlockRuleType.topic => '输入话题词（不必带 #）',
+      BlockRuleType.source => '输入客户端小尾巴关键字（如 微博轻享版）',
+      BlockRuleType.noRetweetUser => '输入要「不看其转发」的用户 UID 或昵称',
     };
     return AlertDialog(
       title: widget.existing == null ? '添加规则' : '编辑规则',
@@ -379,18 +413,33 @@ class _BlockRuleEditorDialogState extends State<_BlockRuleEditorDialog> {
               segments: const [(false, '黑名单屏蔽'), (true, '白名单放行')],
             ),
             const SizedBox(height: 10),
-            HoboCapsule<BlockRuleType>(
-              value: _type,
-              onChanged: (v) => setState(() {
-                _type = v;
-                _error = null;
-              }),
-              segments: const [
-                (BlockRuleType.keyword, '关键词'),
-                (BlockRuleType.user, '用户'),
-                (BlockRuleType.topic, '话题'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in BlockRuleType.values)
+                  Chip(
+                    label: t.label,
+                    selected: _type == t,
+                    onPressed: () => setState(() {
+                      _type = t;
+                      _error = null;
+                    }),
+                  ),
               ],
             ),
+            if (!_isWhitelist) ...[
+              const SizedBox(height: 10),
+              HoboCapsule<BlockAction>(
+                value: _action,
+                onChanged: (v) => setState(() => _action = v),
+                segments: const [
+                  (BlockAction.hide, '隐藏'),
+                  (BlockAction.collapse, '折叠'),
+                  (BlockAction.highlight, '高亮'),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             TextField(
               controller: _value,
@@ -401,7 +450,8 @@ class _BlockRuleEditorDialogState extends State<_BlockRuleEditorDialog> {
               },
               onSubmitted: (_) => _save(),
             ),
-            if (_type == BlockRuleType.user) ...[
+            if (_type == BlockRuleType.user ||
+                _type == BlockRuleType.noRetweetUser) ...[
               const SizedBox(height: 10),
               TextField(
                 controller: _label,

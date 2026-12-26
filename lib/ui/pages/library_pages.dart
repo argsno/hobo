@@ -209,6 +209,16 @@ class _FavoritesPageState extends State<FavoritesPage> {
           : [
               if (_items.isNotEmpty)
                 IconButton(
+                  tooltip: '导出离线归档',
+                  onPressed: () => openBatchArchive(
+                    context,
+                    title: '导出收藏归档',
+                    statuses: _visibleItems,
+                  ),
+                  icon: const GlyphIcon(HoboGlyphs.download, size: 19),
+                ),
+              if (_items.isNotEmpty)
+                IconButton(
                   tooltip: '搜索收藏',
                   onPressed: () => setState(() => _searching = true),
                   icon: const GlyphIcon(Glyphs.search, size: 19),

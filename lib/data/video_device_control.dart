@@ -7,6 +7,26 @@ import '../platform_support.dart';
 /// 视频播放器竖滑/滑块可调节的系统参数类型。
 enum VideoAdjustKind { brightness, volume }
 
+/// 视频画面比例填充模式。
+enum VideoAspectMode {
+  fit('fit', '适应'),
+  fill('fill', '铺满裁剪'),
+  r16_9('16:9', '16:9'),
+  r4_3('4:3', '4:3');
+
+  const VideoAspectMode(this.key, this.label);
+
+  final String key;
+  final String label;
+
+  static VideoAspectMode fromKey(String? raw) {
+    for (final mode in values) {
+      if (mode.key == raw) return mode;
+    }
+    return fit;
+  }
+}
+
 /// 是否应当保持屏幕常亮：播放器已就绪、正在播放、未播完且应用位于前台。
 bool shouldKeepVideoScreenOn({
   required bool hasController,
@@ -72,10 +92,11 @@ String formatSeekDelta(int deltaSeconds) {
 abstract final class VideoDeviceControl {
   static const MethodChannel channel = MethodChannel('hobo/player');
 
-  /// 供单测覆盖原生门禁；运行时默认跟随 [hoboRuntimeIsAndroid]。
+  /// 供单测覆盖原生门禁；运行时在 Android 与 iOS 均启用原生播放器通道。
   static bool? debugEnabledOverride;
 
-  static bool get isSupported => debugEnabledOverride ?? hoboRuntimeIsAndroid;
+  static bool get isSupported =>
+      debugEnabledOverride ?? (hoboRuntimeIsAndroid || hoboIsIOS);
 
   static ValueChanged<bool>? _pipListener;
 
@@ -163,6 +184,36 @@ abstract final class VideoDeviceControl {
       return value.toDouble().clamp(0.0, 1.0).toDouble();
     } on Object {
       return fallback;
+    }
+  }
+
+  /// 切换后台音频播放焦点（Android AudioFocus / iOS AVAudioSession(.playback)）。
+  static Future<void> setBackgroundAudio(bool enabled) async {
+    if (!isSupported) return;
+    try {
+      await channel.invokeMethod<void>('setBackgroundAudio', {
+        'enabled': enabled,
+      });
+    } on Object {
+      // 忽略通道异常。
+    }
+  }
+
+  /// 提取视频当前时间点的单帧 PNG（规避 SurfaceView 截屏黑屏）。
+  static Future<Uint8List?> captureFrame({
+    required String url,
+    required int positionMs,
+    Map<String, String> headers = const {},
+  }) async {
+    if (!isSupported || url.trim().isEmpty) return null;
+    try {
+      return await channel.invokeMethod<Uint8List>('captureFrame', {
+        'url': url.trim(),
+        'positionMs': positionMs < 0 ? 0 : positionMs,
+        'headers': headers,
+      });
+    } on Object {
+      return null;
     }
   }
 

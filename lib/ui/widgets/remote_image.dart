@@ -194,11 +194,14 @@ class _RemoteImageState extends State<RemoteImage> {
     final cacheWidth = width == null || !width.isFinite
         ? null
         : (width * dpr).round().clamp(64, maxCacheWidth);
-    final provider = ResizeImage.resizeIfNeeded(
-      cacheWidth,
-      null,
-      HoboNetworkImage(targetUrl, headers: _headers(context, targetUrl)),
+    // GIF 动图跳过 ResizeImage 下采样，避免部分解码路径丢掉后续动画帧变成静图。
+    final baseProvider = HoboNetworkImage(
+      targetUrl,
+      headers: _headers(context, targetUrl),
     );
+    final ImageProvider provider = isGifImageUrl(targetUrl)
+        ? baseProvider
+        : ResizeImage.resizeIfNeeded(cacheWidth, null, baseProvider);
     return Image(
       image: provider,
       width: width,

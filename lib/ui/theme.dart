@@ -130,6 +130,7 @@ ThemeData hoboTheme({
   UiStyle uiStyle = UiStyle.prism,
   double contrastLevel = 0.0,
   bool pureBlack = false,
+  M3GlassConfig m3Glass = M3GlassConfig.subtle,
   Color? exactAccent,
   bool backdrop = false,
 }) {
@@ -151,7 +152,17 @@ ThemeData hoboTheme({
     );
   }
   if (backdrop) {
-    scheme = _withBackdropSurfaces(scheme, isM3: isM3);
+    scheme = _withBackdropSurfaces(
+      scheme,
+      isM3: isM3,
+      m3Glass: m3Glass,
+      contrastLevel: contrastLevel >= 1.0
+          ? M3ContrastLevel.high
+          : (contrastLevel >= 0.5
+                ? M3ContrastLevel.medium
+                : M3ContrastLevel.standard),
+      pureBlack: pureBlack,
+    );
   }
   return ThemeData(
     colorScheme: scheme,
@@ -199,20 +210,22 @@ Color monetSubPostSurface(
 
 /// 背景图模式下的半透明表面：
 /// - Prism：页 < 卡片 < 浮层依次更实，保证底图可见且文字对比度不靠纯色硬撑；
-/// - M3 Expressive：纯半透明 5 阶 Tonal 色阶（72%–92%），不叠加组件级模糊。
-ColorScheme _withBackdropSurfaces(ColorScheme scheme, {bool isM3 = false}) {
+/// - M3 Expressive：交由 [m3BackdropColorScheme] 按用户不透明度与对比度联锁计算，卡片保持零模糊。
+ColorScheme _withBackdropSurfaces(
+  ColorScheme scheme, {
+  bool isM3 = false,
+  M3GlassConfig m3Glass = M3GlassConfig.subtle,
+  M3ContrastLevel contrastLevel = M3ContrastLevel.standard,
+  bool pureBlack = false,
+}) {
   Color a(Color color, double alpha) =>
       color.withValues(alpha: (color.a * alpha).clamp(0.0, 1.0));
   if (isM3) {
-    return scheme.copyWith(
-      surface: a(scheme.surface, 0.72),
-      surfaceDim: a(scheme.surfaceDim, 0.70),
-      surfaceBright: a(scheme.surfaceBright, 0.88),
-      surfaceContainerLowest: a(scheme.surfaceContainerLowest, 0.66),
-      surfaceContainerLow: a(scheme.surfaceContainerLow, 0.74),
-      surfaceContainer: a(scheme.surfaceContainer, 0.80),
-      surfaceContainerHigh: a(scheme.surfaceContainerHigh, 0.88),
-      surfaceContainerHighest: a(scheme.surfaceContainerHighest, 0.92),
+    return m3BackdropColorScheme(
+      scheme,
+      glass: m3Glass,
+      contrastLevel: contrastLevel,
+      pureBlack: pureBlack,
     );
   }
   return scheme.copyWith(

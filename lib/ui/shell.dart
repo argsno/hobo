@@ -23,6 +23,7 @@ import 'pages/search_page.dart';
 import 'routes.dart';
 import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
+import 'widgets/mini_video_player.dart';
 import 'widgets/remote_image.dart';
 import 'widgets/update_dialog.dart';
 
@@ -432,12 +433,14 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
         color: backdrop
             ? const Color(0x00000000)
             : SurfaceLevel.page.colorOf(context.colorScheme, m3: isM3),
-        child: AdaptiveShellScaffold(
-          body: buildShellContent(
-            twoPane: twoPane,
-            pane: _detailPane,
-            master: tabs,
-          ),
+        child: Stack(
+          children: [
+            AdaptiveShellScaffold(
+              body: buildShellContent(
+                twoPane: twoPane,
+                pane: _detailPane,
+                master: tabs,
+              ),
           destinations: [
             const NavigationDockDestination(
               glyph: HoboGlyphs.home,
@@ -468,6 +471,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           // 双栏时两栏各自够窄，再把整对框进 840 的内容列只会浪费平板给的空间。
           capped: !twoPane,
           floatingActionButton: feedFab,
+          reserveFloatingFabSlot: isM3,
           tintSelection:
               blurEffects && dockGlassStyle == DockGlassPreset.crystal,
           glassStyle: glassStyle,
@@ -500,6 +504,9 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
               );
             },
           ),
+            ),
+            const MiniVideoOverlay(),
+          ],
         ),
       ),
     );

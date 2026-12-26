@@ -188,6 +188,7 @@ class User {
     this.avatar = '',
     this.verified = false,
     this.following = false,
+    this.followMe = false,
     this.description = '',
     this.verifiedReason = '',
     this.followers = 0,
@@ -210,6 +211,12 @@ class User {
   final String avatar;
   final bool verified;
   final bool following;
+
+  /// 对方是否关注了当前登录用户（`follow_me` / `followMe`）。
+  final bool followMe;
+
+  /// 是否互相关注。
+  bool get mutual => following && followMe;
   final String description;
 
   /// 认证说明（「微博2022最具影响力互联网科技大V」这种），只有黄 V / 蓝 V 才有。
@@ -242,6 +249,7 @@ class User {
     String? avatar,
     bool? verified,
     bool? following,
+    bool? followMe,
     String? description,
     String? verifiedReason,
     int? followers,
@@ -259,6 +267,7 @@ class User {
       avatar: avatar ?? this.avatar,
       verified: verified ?? this.verified,
       following: following ?? this.following,
+      followMe: followMe ?? this.followMe,
       description: description ?? this.description,
       verifiedReason: verifiedReason ?? this.verifiedReason,
       followers: followers ?? this.followers,
@@ -285,6 +294,7 @@ class User {
     'avatar_large': avatar,
     'verified': verified,
     'following': following,
+    if (followMe) 'follow_me': true,
     'description': description,
     'verified_reason': verifiedReason,
     'followers_count': followers,
@@ -325,6 +335,7 @@ class User {
       ]),
       verified: o.boolean('verified'),
       following: o.boolean('following'),
+      followMe: o.boolean('follow_me') || o.boolean('followMe'),
       description: o.str('description'),
       verifiedReason: o.str('verified_reason'),
       followers: o.count('followers_count', o.count('followers_count_str')),
@@ -412,6 +423,7 @@ class Pic {
     this.width = 0,
     this.height = 0,
     this.live = '',
+    this.gifVideoUrl = '',
     this.heroTag = '',
   });
 
@@ -423,10 +435,25 @@ class Pic {
   /// 实况图（`type=livephoto`）附带的短视频；静图、GIF 都是空串。
   final String live;
 
+  /// 动图（`type=gif` / `type=gifvideos`）附带的 mp4 直链；静图和实况图为空串。
+  /// 保持与 [live] 独立，避免把 GIF 误判成实况图或混入视频列表。
+  final String gifVideoUrl;
+
   /// 可选的上下文 Hero tag，确保同一张图出现在多张卡片、转发块、评论或相册时互不冲突。
   final String heroTag;
 
   bool get isLive => live.isNotEmpty;
+
+  bool get isGif =>
+      !isLive &&
+      (gifVideoUrl.isNotEmpty ||
+          _urlEndsWithGif(large) ||
+          _urlEndsWithGif(thumb));
+
+  static bool _urlEndsWithGif(String raw) {
+    final clean = raw.trim().toLowerCase().split('?').first.split('#').first;
+    return clean.endsWith('.gif');
+  }
 
   Pic withHeroTag(String tag) => Pic(
     thumb: thumb,
@@ -434,8 +461,26 @@ class Pic {
     width: width,
     height: height,
     live: live,
+    gifVideoUrl: gifVideoUrl,
     heroTag: tag,
   );
+}
+
+/// 动图附带的 mp4 地址（仅对 `type=gif` / `gifvideos` 提取）。
+String gifVideoUrlOf(Map<String, dynamic> pic) {
+  final type = pic.str('type').toLowerCase();
+  final raw = normalizeMediaUrl(
+    firstNonEmpty([
+      pic.str('videoSrc'),
+      pic.str('video'),
+      pic.str('video_hd'),
+    ]),
+  );
+  if (raw.isEmpty) return '';
+  if (type == 'gif' || type == 'gifvideos' || raw.contains('label=gif_mp4')) {
+    return raw;
+  }
+  return '';
 }
 
 /// 实况视频地址：m.weibo.cn 放在 videoSrc，weibo.com 的 pic_infos 放在 video。
@@ -580,6 +625,7 @@ Pic? _picOf(Map<String, dynamic>? p) {
     width: geo?.intOf('width') ?? large?.intOf('width') ?? p.intOf('width'),
     height: geo?.intOf('height') ?? large?.intOf('height') ?? p.intOf('height'),
     live: liveVideoUrl(p),
+    gifVideoUrl: gifVideoUrlOf(p),
   );
 }
 
@@ -671,16 +717,57 @@ String videoQualityPrefLabel(String pref) {
   return clean;
 }
 
+/// 从候选清晰度里挑出默认最高的可播档位（优先未过期，按分辨率与标签从高到低排）。
+VideoQuality? pickHighestVideoQuality(List<VideoQuality> qualities) {
+  if (qualities.isEmpty) return null;
+  final fresh = qualities.where((q) => !isMediaUrlExpired(q.url)).toList();
+  final pool = fresh.isNotEmpty ? fresh : qualities;
+  final ranked = [...pool]
+    ..sort((a, b) => compareVideoQualityDesc(a, b));
+  return ranked.first;
+}
+
+int _videoQualityLabelRank(String label) {
+  final l = label.trim().toLowerCase();
+  if (l.contains('4k') || l.contains('2160')) return 60;
+  if (l.contains('2k') || l.contains('1440')) return 50;
+  if (l.contains('1080') || l.contains('超清') || l.contains('蓝光')) return 40;
+  if (l.contains('720') || l.contains('高清')) return 30;
+  if (l.contains('480') || l.contains('标清')) return 20;
+  if (l.contains('360') || l.contains('流畅')) return 10;
+  return 0;
+}
+
+/// 清晰度降序比较：优先真实短边分辨率，其次高度，其次标签语义档位。
+int compareVideoQualityDesc(VideoQuality a, VideoQuality b) {
+  int shortSide(VideoQuality q) {
+    if (q.width > 0 && q.height > 0) {
+      return q.width < q.height ? q.width : q.height;
+    }
+    return q.height;
+  }
+
+  final bySide = shortSide(b).compareTo(shortSide(a));
+  if (bySide != 0) return bySide;
+  final byHeight = b.height.compareTo(a.height);
+  if (byHeight != 0) return byHeight;
+  return _videoQualityLabelRank(b.label).compareTo(
+    _videoQualityLabelRank(a.label),
+  );
+}
+
 /// 在当前视频可用清晰度中挑选最匹配用户记忆偏好的那一档。
 ///
 /// 匹配顺序：
+/// 0. 偏好为空（自动最高）时选最高未过期档位（不沿用移动端可能回落的低清 `video.url`）；
 /// 1. 精确匹配偏好键（短边分辨率或标签）；
 /// 2. 精确匹配 `height`；
 /// 3. 最接近且不超过目标分辨率的最高档位；
-/// 4. 退回视频默认档位（`video.current`）。
+/// 4. 退回最高可用档位或 `video.current`。
 VideoQuality? selectPreferredVideoQuality(VideoInfo video, String pref) {
   final clean = pref.trim();
-  if (clean.isEmpty || video.qualities.isEmpty) return video.current;
+  if (video.qualities.isEmpty) return video.current;
+  if (clean.isEmpty) return pickHighestVideoQuality(video.qualities) ?? video.current;
   for (final q in video.qualities) {
     if (videoQualityPrefKey(q) == clean || q.label.trim() == clean) return q;
   }
@@ -709,7 +796,7 @@ VideoQuality? selectPreferredVideoQuality(VideoInfo video, String pref) {
     if (bestBelow != null) return bestBelow;
     if (bestAbove != null) return bestAbove;
   }
-  return video.current;
+  return pickHighestVideoQuality(video.qualities) ?? video.current;
 }
 
 class VideoInfo {
@@ -1187,6 +1274,143 @@ class SuperTopicBadge {
   int get hashCode => containerId.hashCode;
 }
 
+/// 直播间卡片（`page_info.type == 'live'` / `object_type == 'live'` / `live_room`）。
+class LiveCardInfo {
+  const LiveCardInfo({
+    required this.title,
+    this.cover = '',
+    this.url = '',
+    this.statusLabel = '直播中',
+    this.viewerCount = 0,
+    this.isLive = true,
+  });
+
+  final String title;
+  final String cover;
+  final String url;
+  final String statusLabel;
+  final int viewerCount;
+  final bool isLive;
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    if (cover.isNotEmpty) 'cover': cover,
+    if (url.isNotEmpty) 'url': url,
+    if (statusLabel.isNotEmpty) 'status_label': statusLabel,
+    if (viewerCount > 0) 'viewer_count': viewerCount,
+    'is_live': isLive,
+  };
+
+  static LiveCardInfo? fromJson(Map<String, dynamic>? o) {
+    if (o == null) return null;
+    final title = o.str('title').trim();
+    final url = o.str('url').trim();
+    if (title.isEmpty && url.isEmpty) return null;
+    return LiveCardInfo(
+      title: title.isEmpty ? '微博直播' : title,
+      cover: o.str('cover'),
+      url: url,
+      statusLabel: o.str('status_label', '直播中'),
+      viewerCount: o.intOf('viewer_count'),
+      isLive: o.has('is_live') ? o.boolean('is_live') : true,
+    );
+  }
+}
+
+/// 音乐 / 播客音频卡片（`page_info.type == 'music'` / `'audio'`）。
+class AudioCardInfo {
+  const AudioCardInfo({
+    required this.title,
+    this.artist = '',
+    this.cover = '',
+    this.url = '',
+    this.duration = Duration.zero,
+  });
+
+  final String title;
+  final String artist;
+  final String cover;
+  final String url;
+  final Duration duration;
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    if (artist.isNotEmpty) 'artist': artist,
+    if (cover.isNotEmpty) 'cover': cover,
+    if (url.isNotEmpty) 'url': url,
+    if (duration > Duration.zero) 'duration': duration.inSeconds,
+  };
+
+  static AudioCardInfo? fromJson(Map<String, dynamic>? o) {
+    if (o == null) return null;
+    final title = o.str('title').trim();
+    final url = o.str('url').trim();
+    if (title.isEmpty && url.isEmpty) return null;
+    return AudioCardInfo(
+      title: title.isEmpty ? '音频' : title,
+      artist: o.str('artist'),
+      cover: o.str('cover'),
+      url: url,
+      duration: Duration(seconds: o.intOf('duration')),
+    );
+  }
+}
+
+/// 多层转发链里的单层记录（用于「按层查看转发链」弹层）。
+class RepostChainEntry {
+  const RepostChainEntry({
+    required this.author,
+    required this.text,
+    this.isCurrent = false,
+    this.isOriginal = false,
+  });
+
+  final String author;
+  final String text;
+  final bool isCurrent;
+  final bool isOriginal;
+}
+
+/// 将 `我的转发//@A:评价A//@B:评价B` 拆成按时间倒序的层级列表（当前博主 → 逐层被转者 → 原博）。
+List<RepostChainEntry> parseRepostChain(Status status) {
+  final out = <RepostChainEntry>[];
+  final plain = status.plainText.trim();
+  final parts = plain.split(RegExp(r'//@'));
+  final head = parts.first.trim();
+  if (head.isNotEmpty || status.user != null) {
+    out.add(
+      RepostChainEntry(
+        author: status.user?.name ?? '当前博主',
+        text: head.isEmpty ? '转发微博' : head,
+        isCurrent: true,
+      ),
+    );
+  }
+  for (var i = 1; i < parts.length; i++) {
+    final seg = parts[i].trim();
+    if (seg.isEmpty) continue;
+    final colon = seg.indexOf(RegExp(r'[:：]'));
+    if (colon > 0) {
+      final author = seg.substring(0, colon).trim();
+      final text = seg.substring(colon + 1).trim();
+      out.add(RepostChainEntry(author: author, text: text));
+    } else {
+      out.add(RepostChainEntry(author: '未知用户', text: seg));
+    }
+  }
+  final rt = status.retweeted;
+  if (rt != null) {
+    out.add(
+      RepostChainEntry(
+        author: rt.user?.name ?? '原博主',
+        text: rt.plainText.trim(),
+        isOriginal: true,
+      ),
+    );
+  }
+  return out;
+}
+
 class Status {
   const Status({
     required this.id,
@@ -1211,10 +1435,15 @@ class Status {
     this.visibility,
     this.article,
     this.webCard,
+    this.liveCard,
+    this.audioCard,
     this.poiName = '',
     this.poiUrl = '',
     this.superTopics = const [],
     this.isTop = false,
+    this.isPaid = false,
+    this.isFastRepost = false,
+    this.fastRepostUser = '',
   });
 
   final String id;
@@ -1241,10 +1470,19 @@ class Status {
   final StatusVisibility? visibility;
   final ArticleCardInfo? article;
   final WebCardInfo? webCard;
+  final LiveCardInfo? liveCard;
+  final AudioCardInfo? audioCard;
   final String poiName;
   final String poiUrl;
   final List<SuperTopicBadge> superTopics;
   final bool isTop;
+
+  /// V+ 付费 / 专属内容标识。
+  final bool isPaid;
+
+  /// 快转标识与快转人昵称。
+  final bool isFastRepost;
+  final String fastRepostUser;
 
   /// 本条微博的全部配图（不含视频封面），顺序与接口一致。
   List<Pic> get pics => [
@@ -1309,10 +1547,15 @@ class Status {
       visibility: visibility,
       article: article,
       webCard: webCard,
+      liveCard: liveCard,
+      audioCard: audioCard,
       poiName: poiName,
       poiUrl: poiUrl,
       superTopics: superTopics,
       isTop: isTop,
+      isPaid: isPaid,
+      isFastRepost: isFastRepost,
+      fastRepostUser: fastRepostUser,
     );
   }
 
@@ -1361,11 +1604,16 @@ class Status {
       'vote_id': voteId,
       if (article != null) 'hobo_article': article!.toJson(),
       if (webCard != null) 'hobo_web_card': webCard!.toJson(),
+      if (liveCard != null) 'hobo_live_card': liveCard!.toJson(),
+      if (audioCard != null) 'hobo_audio_card': audioCard!.toJson(),
       if (poiName.isNotEmpty) 'hobo_poi_name': poiName,
       if (poiUrl.isNotEmpty) 'hobo_poi_url': poiUrl,
       if (superTopics.isNotEmpty)
         'hobo_super_topics': [for (final t in superTopics) t.toJson()],
       if (isTop) 'isTop': 1,
+      if (isPaid) 'is_paid': 1,
+      if (isFastRepost) 'repost_type': 2,
+      if (fastRepostUser.isNotEmpty) 'hobo_fast_repost_user': fastRepostUser,
     };
   }
 
@@ -1432,9 +1680,18 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
   final article =
       ArticleCardInfo.fromJson(o.obj('hobo_article')) ??
       _parseArticleCard(page);
+  final liveCard =
+      LiveCardInfo.fromJson(o.obj('hobo_live_card')) ?? _parseLiveCard(page);
+  final audioCard =
+      AudioCardInfo.fromJson(o.obj('hobo_audio_card')) ?? _parseAudioCard(page);
   final webCardRaw =
       WebCardInfo.fromJson(o.obj('hobo_web_card')) ??
-      (article == null && bigPic == null && !isVote && pageVideo == null
+      (article == null &&
+              liveCard == null &&
+              audioCard == null &&
+              bigPic == null &&
+              !isVote &&
+              pageVideo == null
           ? _parseWebCard(page)
           : null);
   final promotedSuperTopic = _superTopicFromWebCard(webCardRaw, page);
@@ -1451,6 +1708,19 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
       o.intOf('isTop') == 1 ||
       o.boolean('is_top') ||
       titleText == '置顶';
+  final isPaid =
+      o.boolean('is_paid') ||
+      o.intOf('is_paid') == 1 ||
+      (o.obj('content_auth') != null && o.str('text').contains('V+'));
+  final isFastRepost =
+      o.intOf('repost_type') == 2 ||
+      o.intOf('repost_type') == 3 ||
+      o.str('title_source').contains('快转') ||
+      titleText.contains('快转');
+  final fastRepostUser = firstNonEmpty([
+    o.str('hobo_fast_repost_user'),
+    if (isFastRepost) titleText.replaceAll(RegExp(r'快转了?$'), '').trim(),
+  ]);
 
   final editCount = o.intOf('edit_count', o.intOf('editCount'));
   final editAt = firstNonEmpty([o.str('edit_at'), o.str('editAt')]).trim();
@@ -1484,10 +1754,85 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
     visibility: parseStatusVisibility(o),
     article: article,
     webCard: webCard,
+    liveCard: liveCard,
+    audioCard: audioCard,
     poiName: poi.name,
     poiUrl: poi.url,
     superTopics: superTopics,
     isTop: isTop,
+    isPaid: isPaid,
+    isFastRepost: isFastRepost,
+    fastRepostUser: fastRepostUser,
+  );
+}
+
+LiveCardInfo? _parseLiveCard(Map<String, dynamic>? page) {
+  if (page == null) return null;
+  final type = page.str('type').toLowerCase();
+  final objectType = page.str('object_type').toLowerCase();
+  final isLiveType =
+      type == 'live' ||
+      objectType == 'live' ||
+      objectType == 'live_room' ||
+      page.str('page_url').contains('weibo.com/l/wblive');
+  if (!isLiveType) return null;
+  final title = firstNonEmpty([
+    page.str('page_title'),
+    page.str('title'),
+    page.str('content1'),
+  ]);
+  final media = page.obj('media_info');
+  final liveStatus = media?.intOf('live_status') ?? -1;
+  final isLive = liveStatus == 1 ||
+      (!page.str('content2').contains('回放') &&
+          !page.str('tips').contains('回放'));
+  final rawUrl = firstNonEmpty([page.str('page_url'), media?.str('h5_url') ?? '']);
+  final url = normalizeMediaUrl(unwrapSinaUrl(rawUrl) ?? rawUrl);
+  return LiveCardInfo(
+    title: title.isEmpty ? '微博直播' : title,
+    cover: _pagePicUrl(page),
+    url: url,
+    statusLabel: isLive ? '直播中' : '回放',
+    viewerCount: media?.count('online_users_number', page.count('play_count')) ??
+        page.count('play_count'),
+    isLive: isLive,
+  );
+}
+
+AudioCardInfo? _parseAudioCard(Map<String, dynamic>? page) {
+  if (page == null) return null;
+  final type = page.str('type').toLowerCase();
+  final objectType = page.str('object_type').toLowerCase();
+  final isAudio =
+      type == 'music' ||
+      type == 'audio' ||
+      objectType == 'music' ||
+      objectType == 'audio';
+  if (!isAudio) return null;
+  final title = firstNonEmpty([
+    page.str('page_title'),
+    page.str('title'),
+    page.str('content1'),
+  ]);
+  final artist = firstNonEmpty([
+    page.str('content2'),
+    page.str('author'),
+    page.obj('media_info')?.str('singer_name') ?? '',
+  ]);
+  final rawUrl = firstNonEmpty([
+    page.obj('media_info')?.str('stream_url') ?? '',
+    page.str('page_url'),
+  ]);
+  final url = normalizeMediaUrl(unwrapSinaUrl(rawUrl) ?? rawUrl);
+  if (title.isEmpty && url.isEmpty) return null;
+  final seconds =
+      page.obj('media_info')?.intOf('duration') ?? page.intOf('duration');
+  return AudioCardInfo(
+    title: title.isEmpty ? '音频' : title,
+    artist: artist,
+    cover: _pagePicUrl(page),
+    url: url,
+    duration: Duration(seconds: seconds > 0 ? seconds : 0),
   );
 }
 
@@ -1849,6 +2194,7 @@ List<StatusMedia>? _mediaFromCache(Map<String, dynamic> o) {
           width: item.intOf('width'),
           height: item.intOf('height'),
           live: item.str('live'),
+          gifVideoUrl: item.str('gif_video'),
           heroTag: item.str('hero'),
         ),
       ),
@@ -1889,6 +2235,7 @@ Map<String, dynamic> _mediaToJson(StatusMedia item) {
     'width': pic.width,
     'height': pic.height,
     if (pic.live.isNotEmpty) 'live': pic.live,
+    if (pic.gifVideoUrl.isNotEmpty) 'gif_video': pic.gifVideoUrl,
     if (pic.heroTag.isNotEmpty) 'hero': pic.heroTag,
   };
 }
@@ -2192,11 +2539,9 @@ List<VideoQuality> _videoQualities(
     legacy: true,
   );
 
-  // 有分辨率的按高度排，其余保持接口顺序（接口本身是从高到低给的）。
-  final ranked = out.where((quality) => quality.height > 0).toList()
-    ..sort((a, b) => b.height.compareTo(a.height));
-  final rest = out.where((quality) => quality.height <= 0).toList();
-  return [...ranked, ...rest];
+  // 有分辨率的按高度/短边降序排，无分辨率的按语义标签（超清 > 高清 > 标清 > 流畅）降序排。
+  final ranked = [...out]..sort(compareVideoQualityDesc);
+  return ranked;
 }
 
 String _qualityLabelOf(int height) => switch (height) {
@@ -2314,6 +2659,8 @@ class Comment {
     this.pics = const [],
     this.status,
     this.fanBadge,
+    this.isLikedByAuthor = false,
+    this.isTop = false,
   });
 
   final String id;
@@ -2346,6 +2693,12 @@ class Comment {
   /// 评论者在当前博主下的铁粉 / 金粉 / 钻粉头衔标识。
   final FanBadge? fanBadge;
 
+  /// 「博主赞过」标识。
+  final bool isLikedByAuthor;
+
+  /// 「置顶评论」标识。
+  final bool isTop;
+
   String get plainText => stripHtml(textHtml);
 
   Comment copyWith({
@@ -2355,6 +2708,8 @@ class Comment {
     int? replyCount,
     List<Pic>? pics,
     FanBadge? fanBadge,
+    bool? isLikedByAuthor,
+    bool? isTop,
   }) {
     return Comment(
       id: id,
@@ -2371,6 +2726,8 @@ class Comment {
       pics: pics ?? this.pics,
       status: status,
       fanBadge: fanBadge ?? this.fanBadge,
+      isLikedByAuthor: isLikedByAuthor ?? this.isLikedByAuthor,
+      isTop: isTop ?? this.isTop,
     );
   }
 
@@ -2423,9 +2780,29 @@ class Comment {
       }
     }
     final user = User.from(o.obj('user'));
-    final fanBadge =
-        parseFanBadgeFromCommentBadges(o.arr('comment_badge')) ??
-        user?.fanBadge;
+    final rawBadges = o.arr('comment_badge');
+    final fanBadge = parseFanBadgeFromCommentBadges(rawBadges) ?? user?.fanBadge;
+    bool hasBadgeKeyword(String kw) {
+      if (rawBadges == null) return false;
+      for (final item in rawBadges) {
+        final name = jObj(item)?.str('name') ?? '';
+        if (name.contains(kw)) return true;
+      }
+      return false;
+    }
+
+    final isLikedByAuthor =
+        o.boolean('liked_by_author') ||
+        o.boolean('isLikedByAuthor') ||
+        o.boolean('is_like_by_author') ||
+        o.intOf('is_liked_by_author') == 1 ||
+        hasBadgeKeyword('博主赞过') ||
+        hasBadgeKeyword('作者赞过');
+    final isTop =
+        o.boolean('top') ||
+        o.boolean('is_top') ||
+        o.intOf('stick_status') == 1 ||
+        hasBadgeKeyword('置顶');
     final rawTotal = o.intOf('total_number', replies.length);
     return Comment(
       id: id,
@@ -2444,6 +2821,8 @@ class Comment {
       pics: picsOf(o),
       status: withStatus ? Status.from(o.obj('status')) : null,
       fanBadge: fanBadge,
+      isLikedByAuthor: isLikedByAuthor,
+      isTop: isTop,
     );
   }
 }
@@ -2811,6 +3190,15 @@ class ChatMessage {
     this.thumbUrl = '',
     this.width = 0,
     this.height = 0,
+    this.cardStatusId = '',
+    this.cardTitle = '',
+    this.cardText = '',
+    this.cardUrl = '',
+    this.voiceUrl = '',
+    this.voiceDuration = 0,
+    this.videoUrl = '',
+    this.videoCover = '',
+    this.recalled = false,
     this.pending = false,
     this.failed = false,
   });
@@ -2826,6 +3214,15 @@ class ChatMessage {
   final String thumbUrl;
   final int width;
   final int height;
+  final String cardStatusId;
+  final String cardTitle;
+  final String cardText;
+  final String cardUrl;
+  final String voiceUrl;
+  final int voiceDuration;
+  final String videoUrl;
+  final String videoCover;
+  final bool recalled;
 
   /// 本地乐观发送的那条：服务端回来的消息两者都是 false。
   final bool pending;
@@ -2834,12 +3231,22 @@ class ChatMessage {
   bool get isImage =>
       mediaType == 1 && (imageUrl.isNotEmpty || thumbUrl.isNotEmpty);
 
-  bool get isNotice => dmType == 9;
+  bool get isVoice => voiceUrl.isNotEmpty || mediaType == 2;
+  bool get isVideo => videoUrl.isNotEmpty || mediaType == 4;
+  bool get isCard =>
+      cardStatusId.isNotEmpty || cardTitle.isNotEmpty || cardUrl.isNotEmpty;
 
-  ChatMessage copyWith({bool? pending, bool? failed}) {
+  bool get isNotice => dmType == 9 || recalled;
+
+  ChatMessage copyWith({
+    bool? pending,
+    bool? failed,
+    bool? recalled,
+    String? text,
+  }) {
     return ChatMessage(
       id: id,
-      text: text,
+      text: text ?? this.text,
       senderId: senderId,
       recipientId: recipientId,
       createdAt: createdAt,
@@ -2849,6 +3256,15 @@ class ChatMessage {
       thumbUrl: thumbUrl,
       width: width,
       height: height,
+      cardStatusId: cardStatusId,
+      cardTitle: cardTitle,
+      cardText: cardText,
+      cardUrl: cardUrl,
+      voiceUrl: voiceUrl,
+      voiceDuration: voiceDuration,
+      videoUrl: videoUrl,
+      videoCover: videoCover,
+      recalled: recalled ?? this.recalled,
       pending: pending ?? this.pending,
       failed: failed ?? this.failed,
     );
@@ -2861,6 +3277,25 @@ class ChatMessage {
     final attachment = o.obj('attachment');
     final original = attachment?.obj('original_image');
     final fromUser = o.obj('from_user');
+    final rawCard = o.obj('content_template') ??
+        attachment?.obj('card') ??
+        o.obj('card');
+    final cardUrl = firstNonEmpty([
+      rawCard?.str('url') ?? '',
+      rawCard?.str('scheme') ?? '',
+      attachment?.str('url') ?? '',
+    ]);
+    final cardStatusId = firstNonEmpty([
+      rawCard?.str('status_id') ?? '',
+      rawCard?.str('mid') ?? '',
+      o.str('status_id'),
+    ]);
+    final voiceObj = attachment?.obj('audio') ?? attachment?.obj('voice');
+    final videoObj = attachment?.obj('video');
+    final recalled =
+        o.boolean('recalled') ||
+        o.intOf('recall_status') == 1 ||
+        o.str('text').contains('撤回了一条消息');
     return ChatMessage(
       id: id,
       text: o.str('text'),
@@ -2873,6 +3308,38 @@ class ChatMessage {
       thumbUrl: attachment?.obj('thumbnail')?.str('url') ?? '',
       width: original?.intOf('width') ?? 0,
       height: original?.intOf('height') ?? 0,
+      cardStatusId: cardStatusId,
+      cardTitle: firstNonEmpty([
+        rawCard?.str('title') ?? '',
+        rawCard?.str('display_name') ?? '',
+      ]),
+      cardText: firstNonEmpty([
+        rawCard?.str('text') ?? '',
+        rawCard?.str('summary') ?? '',
+        rawCard?.str('content') ?? '',
+      ]),
+      cardUrl: normalizeMediaUrl(cardUrl),
+      voiceUrl: normalizeMediaUrl(
+        firstNonEmpty([
+          voiceObj?.str('url') ?? '',
+          voiceObj?.str('audio_url') ?? '',
+        ]),
+      ),
+      voiceDuration:
+          voiceObj?.intOf('duration') ?? attachment?.intOf('duration') ?? 0,
+      videoUrl: normalizeMediaUrl(
+        firstNonEmpty([
+          videoObj?.str('url') ?? '',
+          videoObj?.str('stream_url') ?? '',
+        ]),
+      ),
+      videoCover: normalizeMediaUrl(
+        firstNonEmpty([
+          videoObj?.str('cover') ?? '',
+          videoObj?.str('thumbnail') ?? '',
+        ]),
+      ),
+      recalled: recalled,
     );
   }
 }

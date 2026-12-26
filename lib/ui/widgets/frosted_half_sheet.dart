@@ -772,41 +772,86 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
                         ..scaleByDouble(scale, scale, 1.0, 1.0),
                       child: Stack(
                         clipBehavior: Clip.none,
-                        children: [
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: -_overshootSkirt,
-                            height: _overshootSkirt + 4,
-                            child: ColoredBox(color: sheetSurfaceColor),
-                          ),
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              key: const ValueKey('hobo-half-sheet-card'),
-                              decoration: ShapeDecoration(
-                                color: sheetSurfaceColor,
-                                shape: shape,
-                                shadows: [
-                                  BoxShadow(
-                                    color: shadowColor,
-                                    blurRadius: 28,
-                                    offset: const Offset(0, -4),
-                                  ),
-                                ],
-                              ),
-                              child: ClipPath(
-                                clipper: ShapeBorderClipper(shape: shape),
-                                child: Listener(
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Opacity(
-                                    opacity: contentOpacity,
-                                    child: child,
+                        children: isM3 && context.isM3GlassOn
+                            ? [
+                                // 单层毛玻璃延伸至过冲裙边，避免半透明重叠接缝。
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  bottom: -_overshootSkirt,
+                                  child: M3GlassSurface(
+                                    key: const ValueKey('hobo-half-sheet-card'),
+                                    tier: M3GlassTier.overlay,
+                                    baseColor: isDark
+                                        ? scheme.surfaceContainerLow
+                                        : null,
+                                    baseAlpha: isDark ? 0.78 : 0.76,
+                                    baseSigma: 22.0,
+                                    borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(
+                                        lerpDouble(
+                                          context.corner(20),
+                                          context.corner(M3Corner.xl),
+                                          clampedP,
+                                        )!,
+                                      ),
+                                    ),
+                                    borderEdges: M3GlassBorderEdges.none,
+                                    grouped: false,
+                                    elevation: 3,
+                                    enableSheen: false,
+                                    animate: false,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: _overshootSkirt,
+                                      ),
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Opacity(
+                                          opacity: contentOpacity,
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ),
-                        ],
+                              ]
+                            : [
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: -_overshootSkirt,
+                                  height: _overshootSkirt + 4,
+                                  child: ColoredBox(color: sheetSurfaceColor),
+                                ),
+                                Positioned.fill(
+                                  child: DecoratedBox(
+                                    key: const ValueKey('hobo-half-sheet-card'),
+                                    decoration: ShapeDecoration(
+                                      color: sheetSurfaceColor,
+                                      shape: shape,
+                                      shadows: [
+                                        BoxShadow(
+                                          color: shadowColor,
+                                          blurRadius: 28,
+                                          offset: const Offset(0, -4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: ClipPath(
+                                      clipper: ShapeBorderClipper(shape: shape),
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Opacity(
+                                          opacity: contentOpacity,
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                       ),
                     ),
                   ),

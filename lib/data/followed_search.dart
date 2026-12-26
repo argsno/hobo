@@ -51,6 +51,7 @@ User mergeUserSnapshot(User base, User incoming) {
     avatar: avatar,
     verified: incoming.verified || base.verified,
     following: incoming.following || base.following,
+    followMe: incoming.followMe || base.followMe,
     description: description,
     verifiedReason: verifiedReason,
     followers: incoming.followers > 0 ? incoming.followers : base.followers,
@@ -140,4 +141,50 @@ List<User> matchFollowedCandidates({
   });
 
   return [for (final item in scored.take(limit)) item.user];
+}
+
+/// 本地关注列表快照对比结果：新增关注 & 疑似不再在关注列表中的账号（可能已取关/销号）。
+class FollowSnapshotDiff {
+  const FollowSnapshotDiff({
+    required this.added,
+    required this.removed,
+    required this.previousCount,
+    required this.currentCount,
+  });
+
+  final List<User> added;
+  final List<User> removed;
+  final int previousCount;
+  final int currentCount;
+
+  bool get hasChanges => added.isNotEmpty || removed.isNotEmpty;
+}
+
+/// 对比上次与本次全量关注快照（纯本地集合 diff，不额外发网络请求）。
+FollowSnapshotDiff diffFollowSnapshots(
+  List<User> previous,
+  List<User> current,
+) {
+  final prevMap = <String, User>{
+    for (final u in previous)
+      if (u.id.isNotEmpty) u.id: u,
+  };
+  final curMap = <String, User>{
+    for (final u in current)
+      if (u.id.isNotEmpty) u.id: u,
+  };
+  final added = <User>[
+    for (final entry in curMap.entries)
+      if (!prevMap.containsKey(entry.key)) entry.value,
+  ];
+  final removed = <User>[
+    for (final entry in prevMap.entries)
+      if (!curMap.containsKey(entry.key)) entry.value,
+  ];
+  return FollowSnapshotDiff(
+    added: added,
+    removed: removed,
+    previousCount: prevMap.length,
+    currentCount: curMap.length,
+  );
 }

@@ -18,6 +18,7 @@ import '../routes.dart';
 import '../system_ui.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/mini_video_player.dart';
 import '../widgets/video_seek_bar.dart';
 
 /// 长按倍速的目标倍率：常规档按住加速到 2.0x，已设为 2.0x 时进一步加速到 3.0x。
@@ -282,11 +283,13 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   /// 全屏中：方向锁横屏、系统栏隐藏、顶栏与底栏都浮在画面上。
   bool _fullscreen = false;
 
-  /// 全屏防误触锁定、单视频循环与画中画状态。
+  /// 全屏防误触锁定、单视频循环、应用内小窗移交与画中画状态。
   bool _locked = false;
   bool _looping = false;
   bool _supportsPip = false;
   bool _inPip = false;
+  bool _handedOffToMini = false;
+  VideoAspectMode _aspectMode = VideoAspectMode.fit;
 
   /// 横滑定位进度手势状态。
   bool _seekDragging = false;
@@ -332,10 +335,27 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     // 倍速与清晰度跟着设置走：上一篇调过的档，下一篇打开还是它。
     final settings = context.read<Settings>();
     _speed = settings.videoSpeed;
+    _aspectMode = VideoAspectMode.fromKey(settings.videoAspectMode);
     _quality = selectPreferredVideoQuality(_video, settings.videoQualityPref);
     VideoDeviceControl.setPipListener(_onPipChanged);
+    unawaited(VideoDeviceControl.setBackgroundAudio(settings.backgroundAudio));
     unawaited(_probePipSupport());
     unawaited(_preloadDeviceLevels());
+    // 若是从应用内悬浮小窗点回全屏，直接无缝接管原控制器不断播。
+    final mini = VideoSessionController.instance;
+    final currentMini = mini.currentVideo;
+    if (mini.isMinimized &&
+        currentMini != null &&
+        normalizeMediaUrl(currentMini.url) == normalizeMediaUrl(_video.url)) {
+      final reclaimed = mini.takeController();
+      if (reclaimed != null) {
+        _controller = reclaimed..addListener(_onControllerTick);
+        _loading = false;
+        _syncKeepScreenOn();
+        _bumpControls();
+        return;
+      }
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _init());
   }
 
@@ -376,7 +396,9 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       hoboSystemUiOverlayStyle(_themeBrightness),
     );
     _controller?.removeListener(_onControllerTick);
-    _controller?.dispose();
+    if (!_handedOffToMini) {
+      _controller?.dispose();
+    }
     super.dispose();
   }
 
@@ -491,6 +513,100 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       }
     });
     if (!enabled) _bumpControls();
+  }
+
+  void _minimizeToOverlay() {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    _handedOffToMini = true;
+    controller.removeListener(_onControllerTick);
+    VideoSessionController.instance.minimize(
+      controller: controller,
+      videos: _videos,
+      index: _index,
+    );
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _pickAspectMode() async {
+    final picked = await showHoboChoices<VideoAspectMode>(
+      context,
+      title: '画面比例',
+      choices: [
+        for (final mode in VideoAspectMode.values)
+          HoboChoice(
+            value: mode,
+            label: mode.label,
+            selected: mode == _aspectMode,
+          ),
+      ],
+    );
+    if (picked == null || !mounted || picked == _aspectMode) return;
+    setState(() => _aspectMode = picked);
+    context.read<Settings>().applyVideoAspectMode(picked.key);
+  }
+
+  Future<void> _captureFrame() async {
+    final controller = _controller;
+    final url = _activeUrl ?? _url;
+    if (controller == null || !controller.value.isInitialized || url.isEmpty) {
+      return;
+    }
+    final cookie = context.read<Repo>().cookie();
+    final png = await VideoDeviceControl.captureFrame(
+      url: url,
+      positionMs: controller.value.position.inMilliseconds,
+      headers: {
+        'Referer': _activeReferer,
+        'User-Agent': _activeUserAgent,
+        if (_activeUseCookie && cookie != null && cookie.isNotEmpty)
+          'Cookie': cookie,
+      },
+    );
+    if (!mounted) return;
+    if (png == null || png.isEmpty) {
+      showHoboToast(context, '当前视频暂不支持提取单帧截图', level: BannerLevel.warning);
+      return;
+    }
+    try {
+      await MediaSaver.saveImageBytes(png, ext: 'png', namePrefix: 'hobo_frame');
+      if (mounted) showHoboToast(context, '已保存当前画面到相册');
+    } on Object catch (e) {
+      if (mounted) {
+        showHoboToast(context, '保存截图失败：$e', level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _showPlayerMore() async {
+    final settings = context.read<Settings>();
+    await showHoboActionSheet(
+      context,
+      title: '播放器选项',
+      actions: [
+        ('应用内悬浮小窗', _minimizeToOverlay),
+        if (VideoDeviceControl.isSupported)
+          ('亮度与音量', _toggleAdjustPanel),
+        ('画面比例（${_aspectMode.label}）', () => unawaited(_pickAspectMode())),
+        ('截取当前画面', () => unawaited(_captureFrame())),
+        (
+          settings.backgroundAudio ? '关闭后台音频播放' : '开启后台音频播放',
+          () {
+            final next = !settings.backgroundAudio;
+            settings.applyBackgroundAudio(next);
+            unawaited(VideoDeviceControl.setBackgroundAudio(next));
+            showHoboToast(context, next ? '已开启后台音频播放' : '已关闭后台音频播放');
+          },
+        ),
+        (
+          _looping ? '关闭单视频循环' : '开启单视频循环',
+          _toggleLoop,
+        ),
+        if (_supportsPip && !_inPip)
+          ('系统画中画（PiP）', () => unawaited(_enterPip())),
+        ('用网页打开', () => openWeb(context, _url, title: _video.title)),
+      ],
+    );
   }
 
   Future<void> _enterPip() async {
@@ -730,10 +846,25 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     final fresh = await _refreshVideoInfo(preferDesktop: true);
     if (!mounted || index != _index || fresh == null) return;
     if (fresh.qualities.length <= beforeCount) return;
+    final pref = context.read<Settings>().videoQualityPref;
+    final currentQuality = _quality;
+    final preferredFromFresh = selectPreferredVideoQuality(fresh, pref);
+    final shouldUpgrade =
+        preferredFromFresh != null &&
+        currentQuality != null &&
+        compareVideoQualityDesc(preferredFromFresh, currentQuality) < 0 &&
+        normalizeMediaUrl(preferredFromFresh.url) != _url;
     setState(() {
       _videos[index] = fresh;
-      _quality = matchQualityAfterRefresh(fresh, _quality);
+      _quality = shouldUpgrade
+          ? preferredFromFresh
+          : matchQualityAfterRefresh(fresh, currentQuality);
     });
+    if (shouldUpgrade && _controller != null) {
+      final pos = _controller?.value.position ?? Duration.zero;
+      final wasPlaying = _controller?.value.isPlaying ?? true;
+      unawaited(_init(startAt: pos, play: wasPlaying, allowRefresh: false));
+    }
   }
 
   /// 切到本条的另一个视频：先停旧控制器，再按新地址走一次 [_init]。
@@ -929,6 +1060,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         }
         if (play) await controller.play();
         _syncKeepScreenOn();
+        _bumpControls();
         _maybeEnrichQualities();
         return true;
       } on Object catch (e) {
@@ -991,6 +1123,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       }
     });
     _syncKeepScreenOn();
+    _bumpControls();
   }
 
   /// 播完后的重播不走 `controller.play()`：video_player 的 Android 端会先在
@@ -1033,20 +1166,31 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   // 全屏
   // ---------------------------------------------------------------------------
 
-  /// 重置「控件自动隐藏」计时。非全屏时控件永远可见，只把计时器停掉。
+  /// 重置「控件自动隐藏」计时：播放中（无论横屏全屏还是竖屏常规模式）静止数秒后自动隐藏，
+  /// 暂停、缓冲、出错或调节面板打开时始终保留控件可见。
   void _bumpControls() {
     _hideTimer?.cancel();
     if (!_controlsVisible) setState(() => _controlsVisible = true);
-    if (!_fullscreen) return;
+    final controller = _controller;
+    final playing =
+        controller != null &&
+        controller.value.isInitialized &&
+        controller.value.isPlaying &&
+        !_loading &&
+        !_adjustPanelOpen;
+    if (!playing) return;
     _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted || !_fullscreen) return;
+      if (!mounted) return;
+      final c = _controller;
+      if (c == null || !c.value.isPlaying || _adjustPanelOpen || _seekDragging) {
+        return;
+      }
       setState(() => _controlsVisible = false);
     });
   }
 
-  /// 全屏下点画面：有控件就收起，没有就叫回来。
+  /// 点画面：有控件就收起，没有就叫回来（暂停态点画面直接继续播）。
   void _toggleControls() {
-    if (!_fullscreen) return;
     _hideTimer?.cancel();
     setState(() => _controlsVisible = !_controlsVisible);
     if (_controlsVisible) _bumpControls();
@@ -1437,9 +1581,8 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 全屏时给顶栏 / 底栏套一层淡入淡出；非全屏原样返回，不做多余的重建。
+  /// 顶栏 / 底栏统一淡入淡出：竖屏与全屏播放时静止几秒都能自动隐藏。
   Widget _chrome(Widget child) {
-    if (!_fullscreen) return child;
     return AnimatedOpacity(
       opacity: _controlsVisible ? 1 : 0,
       duration: const Duration(milliseconds: 180),
@@ -1558,28 +1701,15 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                   : const Color(0xFFFFFFFF),
             ),
           ),
-          if (_supportsPip && !_inPip)
-            IconButton(
-              onPressed: () => unawaited(_enterPip()),
-              tooltip: '画中画',
-              icon: const GlyphIcon(
-                HoboGlyphs.pip,
-                size: 20,
-                color: Color(0xFFFFFFFF),
-              ),
+          IconButton(
+            onPressed: _minimizeToOverlay,
+            tooltip: '应用内小窗',
+            icon: const GlyphIcon(
+              HoboGlyphs.pip,
+              size: 20,
+              color: Color(0xFFFFFFFF),
             ),
-          if (VideoDeviceControl.isSupported)
-            IconButton(
-              onPressed: _toggleAdjustPanel,
-              tooltip: '亮度与音量',
-              icon: GlyphIcon(
-                HoboGlyphs.brightness,
-                size: 20,
-                color: _adjustPanelOpen
-                    ? context.colorScheme.primary
-                    : const Color(0xFFFFFFFF),
-              ),
-            ),
+          ),
           IconButton(
             onPressed: _save,
             tooltip: '保存视频',
@@ -1590,6 +1720,15 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                     size: 20,
                     color: Color(0xFFFFFFFF),
                   ),
+          ),
+          IconButton(
+            onPressed: () => unawaited(_showPlayerMore()),
+            tooltip: '更多选项',
+            icon: const GlyphIcon(
+              HoboGlyphs.more,
+              size: 20,
+              color: Color(0xFFFFFFFF),
+            ),
           ),
           IconButton(
             onPressed: () => openWeb(context, _url, title: _video.title),
@@ -1651,7 +1790,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
             _bumpControls();
             return;
           }
-          if (_fullscreen) {
+          if (_fullscreen || controller.value.isPlaying || !_controlsVisible) {
             _toggleControls();
           } else {
             _toggle();
@@ -1704,13 +1843,16 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
             ? _onVideoVerticalDragEnd
             : null,
         child: Center(
-          child: AspectRatio(
-            aspectRatio: controller.value.aspectRatio == 0
+          child: () {
+            final naturalAspect = controller.value.aspectRatio == 0
                 ? 16 / 9
-                : controller.value.aspectRatio,
-            // 播放状态要跟着控制器走：换清晰度后 play() 不会触发本页重建，
-            // 不监听的话暂停图标会一直挂在那儿。
-            child: ValueListenableBuilder<VideoPlayerValue>(
+                : controller.value.aspectRatio;
+            final targetAspect = switch (_aspectMode) {
+              VideoAspectMode.r16_9 => 16 / 9,
+              VideoAspectMode.r4_3 => 4 / 3,
+              _ => naturalAspect,
+            };
+            Widget core = ValueListenableBuilder<VideoPlayerValue>(
               valueListenable: controller,
               builder: (context, value, child) => Stack(
                 fit: StackFit.expand,
@@ -1727,8 +1869,24 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                 ],
               ),
               child: VideoPlayer(controller),
-            ),
-          ),
+            );
+            if (_aspectMode == VideoAspectMode.fill) {
+              final size = controller.value.size;
+              return ClipRect(
+                child: SizedBox.expand(
+                  child: FittedBox(
+                    fit: BoxFit.cover,
+                    child: SizedBox(
+                      width: size.width > 0 ? size.width : 16,
+                      height: size.height > 0 ? size.height : 9,
+                      child: core,
+                    ),
+                  ),
+                ),
+              );
+            }
+            return AspectRatio(aspectRatio: targetAspect, child: core);
+          }(),
         ),
       ),
     );

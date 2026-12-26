@@ -154,26 +154,65 @@ void main() {
     expect(center.unreadCount, 0);
   });
 
-  test('新到的通知才弹横幅，已经见过的不重复提醒', () async {
+  test('首启建立基线不弹横幅，只有真正的新通知才弹且不重复提醒', () async {
     commentItems = [_comment('1', createdAt: '1000')];
     final batches = <List<NoticeItem>>[];
     center.onHeadsUp = batches.add;
 
+    // 首次拉取只建立基线（Issue #30：避免启动/回前台把历史未读误报为新通知）。
     await center.refresh();
-    expect(batches.length, 1);
-    expect(batches.single.single.id, 'c:1');
+    expect(batches, isEmpty);
 
     // 同一条再拉一次：不算新通知。
     await center.refresh();
-    expect(batches.length, 1);
+    expect(batches, isEmpty);
 
     commentItems = [
       _comment('1', createdAt: '1000'),
       _comment('2', createdAt: '3000'),
     ];
     await center.refresh();
-    expect(batches.length, 2);
-    expect(batches.last.single.id, 'c:2');
+    expect(batches.length, 1);
+    expect(batches.single.single.id, 'c:2');
+
+    // 同时间戳/更老的新 id（如移动端/桌面端赞接口切换）：也不误报。
+    commentItems = [
+      _comment('1', createdAt: '1000'),
+      _comment('2', createdAt: '3000'),
+      _comment('legacy_alt_id', createdAt: '2500'),
+    ];
+    await center.refresh();
+    expect(batches.length, 1);
+  });
+
+  test('恢复实例后沿用已提醒基线与高水位，没有新通知不弹横幅', () async {
+    commentItems = [_comment('1', createdAt: '1000')];
+    likeItems = [_like('9', createdAt: '2000')];
+    await center.refresh(announce: false);
+
+    final restored = NoticeCenter(
+      repo: repo,
+      settings: settings,
+      store: store,
+      commentLoader: ({required force}) async => NoticeBatch<Comment>(commentItems),
+      likeLoader: ({required force}) async => NoticeBatch<LikeNotice>(likeItems),
+    );
+    final batches = <List<NoticeItem>>[];
+    restored.onHeadsUp = batches.add;
+    await restored.refresh();
+    expect(batches, isEmpty);
+
+    // 模拟重启后赞接口从桌面端切回移动端导致 id 变更但时间戳更旧。
+    likeItems = [_like('mobile_9', createdAt: '1900')];
+    await restored.refresh();
+    expect(batches, isEmpty);
+
+    // 真正的新赞（时间戳高于水位）正常弹横幅。
+    likeItems = [_like('10', createdAt: '5000')];
+    await restored.refresh();
+    expect(batches.length, 1);
+    expect(batches.single.single.id, 'l:10');
+    restored.dispose();
   });
 
   test('关掉某一类通知就不再拉它', () async {

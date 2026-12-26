@@ -84,6 +84,18 @@ abstract final class ImageDiskCache {
   static String _fileName(String url) =>
       sha256.convert(utf8.encode(url)).toString();
 
+  /// 返回已落盘的图片缓存文件（供超长图原生分块解码器按路径切片读取）。
+  static Future<File?> cachedFileOf(String url) async {
+    final dir = _dir;
+    if (dir == null || url.trim().isEmpty) return null;
+    final file = File(p.join(dir.path, _fileName(url)));
+    try {
+      return await file.exists() ? file : null;
+    } on Object {
+      return null;
+    }
+  }
+
   static Future<Uint8List> load(
     String url, {
     Map<String, String>? headers,

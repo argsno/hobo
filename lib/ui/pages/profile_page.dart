@@ -86,6 +86,7 @@ class _ProfilePageState extends State<ProfilePage>
   FeedController? _feed;
   FeedController? _featured;
   FeedController? _video;
+  FeedController? _likes;
   AlbumController? _album;
 
   double _lastPixels = 0;
@@ -122,6 +123,7 @@ class _ProfilePageState extends State<ProfilePage>
     _feed?.dispose();
     _featured?.dispose();
     _video?.dispose();
+    _likes?.dispose();
     _album?.dispose();
     super.dispose();
   }
@@ -207,6 +209,15 @@ class _ProfilePageState extends State<ProfilePage>
         );
         _album!.ensureLoaded();
         break;
+      case ProfileTab.likes:
+        _likes ??= _attach(
+          FeedController.paged(
+            (page, {required force}) =>
+                repo.userLikes(_uid, page: page, force: force),
+          ),
+        );
+        _likes!.ensureLoaded();
+        break;
     }
   }
 
@@ -271,6 +282,7 @@ class _ProfilePageState extends State<ProfilePage>
       ProfileTab.featured => _featured?.refresh(),
       ProfileTab.video => _video?.refresh(),
       ProfileTab.album => _album?.refresh(),
+      ProfileTab.likes => _likes?.refresh(),
       ProfileTab.about => null,
     };
     if (tabTask != null) tasks.add(tabTask);
@@ -509,6 +521,7 @@ class _ProfilePageState extends State<ProfilePage>
         ProfileTab.featured => _featured,
         ProfileTab.video => _video,
         ProfileTab.album => _album,
+        ProfileTab.likes => _likes,
         ProfileTab.about => null,
       };
       if (controller is FeedController) controller.loadMore();
@@ -741,6 +754,13 @@ class _ProfilePageState extends State<ProfilePage>
             user: user,
             isSelf: _isSelf,
             onOpenRelations: _openRelations,
+            onCommonFollows: _isSelf
+                ? null
+                : () => openCommonFollows(
+                    context,
+                    uid: _uid,
+                    name: user.name,
+                  ),
             onCopyLink: _copyLink,
             onOpenWeb: _openLinkInBrowser,
             onRefresh: _refresh,
@@ -759,6 +779,11 @@ class _ProfilePageState extends State<ProfilePage>
         emptyMessage: '发过的视频会出现在这里',
       ),
       ProfileTab.album => _albumSlivers(),
+      ProfileTab.likes => _feedSlivers(
+        _likes,
+        emptyTitle: '还没有赞过的微博',
+        emptyMessage: _isSelf ? '点赞过的微博会出现在这里' : 'TA 可能未公开赞过的微博',
+      ),
     };
   }
 
@@ -1199,7 +1224,11 @@ class _StatsRow extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
-          _FollowButton(following: following, onPressed: onFollow),
+          _FollowButton(
+            following: following,
+            mutual: following && user.followMe,
+            onPressed: onFollow,
+          ),
         ],
       ],
     );
@@ -1207,13 +1236,19 @@ class _StatsRow extends StatelessWidget {
 }
 
 class _FollowButton extends StatelessWidget {
-  const _FollowButton({required this.following, required this.onPressed});
+  const _FollowButton({
+    required this.following,
+    this.mutual = false,
+    required this.onPressed,
+  });
 
   final bool following;
+  final bool mutual;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final label = following ? (mutual ? '互相关注' : '已关注') : '关注';
     return GestureDetector(
       onTap: onPressed,
       child: Container(
@@ -1225,7 +1260,7 @@ class _FollowButton extends StatelessWidget {
           shape: AppShape.full,
         ),
         child: Text(
-          following ? '已关注' : '关注',
+          label,
           style: AppTextStyle.footnote
               .of(context)
               .copyWith(

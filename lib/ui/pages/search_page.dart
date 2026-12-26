@@ -19,7 +19,9 @@ import '../widgets/common.dart';
 import '../widgets/feed_list.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/pager.dart';
+import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
+import '../widgets/status_card.dart';
 import '../widgets/user_list.dart';
 
 enum _SearchMode { feed, users, topics }
@@ -57,6 +59,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   int _suggestSeq = 0;
   _SearchMode _mode = _SearchMode.feed;
   SearchSort _sort = SearchSort.comprehensive;
+  SearchFilter _filter = SearchFilter.empty;
   List<String> _suggestions = const [];
   List<User> _followedCandidates = const [];
   List<HotItem> _hot = const [];
@@ -64,10 +67,17 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   bool _loadingHot = true;
   String? _hotError;
   bool _historyExpanded = false;
+  bool _hotExpanded = false;
 
-  /// 折叠时最多展示几条搜索历史。历史本身最多 10 条，先只露这几条，
-  /// 其余收在「展开」后面，避免每次搜索都把发现页越撑越高。
+  /// 发现页推荐博文流（对标官方版发现页热搜下方推荐微博）。
+  DiscoverChannel _discoverChannel = DiscoverChannel.hot;
+  final Map<DiscoverChannel, FeedController> _discoverFeeds = {};
+  final ScrollController _discoverScroll = ScrollController();
+  bool _discoverMoreQueued = false;
+
+  /// 折叠时最多展示几条搜索历史 / 热搜（收紧热搜让推荐博文直接落在首屏视野内）。
   static const _historyPreviewCount = 5;
+  static const _hotPreviewCount = 10;
 
   FeedController? _feed;
   UserListController? _users;
@@ -85,6 +95,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
         _submit(widget.initialQuery);
       } else {
         _loadHot();
+        _ensureDiscoverFeed(_discoverChannel);
       }
     });
     _input.addListener(_onInputChanged);
@@ -98,6 +109,10 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     _pager.dispose();
     _feed?.dispose();
     _users?.dispose();
+    _discoverScroll.dispose();
+    for (final c in _discoverFeeds.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -208,7 +223,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       _mounted
         ..clear()
         ..add(_SearchMode.feed);
-      _feed = _createSearchFeed(query, _sort);
+      _feed = _createSearchFeed(query, _sort, _filter);
       _users = null;
       _topics = const [];
     });
@@ -216,18 +231,68 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     _feed?.ensureLoaded();
   }
 
-  FeedController _createSearchFeed(String query, SearchSort sort) {
+  FeedController _ensureDiscoverFeed(DiscoverChannel channel) {
+    final existing = _discoverFeeds[channel];
+    if (existing != null) {
+      unawaited(existing.ensureLoaded());
+      return existing;
+    }
+    final repo = context.read<Repo>();
+    final controller = FeedController(
+      (cursor, {required force}) =>
+          repo.discoverFeed(channel, sinceId: cursor, force: force),
+      keepPreviousOnRefresh: true,
+    );
+    controller.addListener(() {
+      if (mounted && channel == _discoverChannel) setState(() {});
+    });
+    _discoverFeeds[channel] = controller;
+    unawaited(controller.ensureLoaded());
+    return controller;
+  }
+
+  void _switchDiscoverChannel(DiscoverChannel channel) {
+    if (channel == _discoverChannel) return;
+    setState(() => _discoverChannel = channel);
+    _ensureDiscoverFeed(channel);
+  }
+
+  Future<void> _refreshDiscover() async {
+    final feed = _ensureDiscoverFeed(_discoverChannel);
+    await Future.wait([_loadHot(), feed.refresh()]);
+  }
+
+  void _scheduleDiscoverMore(FeedController feed) {
+    if (_discoverMoreQueued || feed.loading || feed.loadingMore || feed.atEnd) {
+      return;
+    }
+    _discoverMoreQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _discoverMoreQueued = false;
+      if (mounted && identical(feed, _discoverFeeds[_discoverChannel])) {
+        unawaited(feed.loadMore());
+      }
+    });
+  }
+
+  FeedController _createSearchFeed(
+    String query,
+    SearchSort sort,
+    SearchFilter filter,
+  ) {
     return FeedController((cursor, {required force}) async {
       final page = int.tryParse(cursor ?? '1') ?? 1;
       final result = await context.read<Repo>().search(
         query,
         page: page,
         sort: sort,
+        filter: filter,
         force: force,
       );
       return FeedPage(
         result.items,
-        result.items.isEmpty ? null : '${page + 1}',
+        result.hasMore == false ? null : '${page + 1}',
+        hasMore: result.hasMore,
       );
     });
   }
@@ -237,7 +302,20 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     _feed?.dispose();
     setState(() {
       _sort = sort;
-      _feed = _createSearchFeed(_query, sort);
+      _feed = _createSearchFeed(_query, sort, _filter);
+    });
+    _feed?.ensureLoaded();
+  }
+
+  Future<void> _openFilterSheet() async {
+    final next = await _showSearchFilterSheet(context, _filter);
+    if (next == null || !mounted) return;
+    _feed?.dispose();
+    setState(() {
+      _filter = next;
+      if (_query.isNotEmpty) {
+        _feed = _createSearchFeed(_query, _sort, _filter);
+      }
     });
     _feed?.ensureLoaded();
   }
@@ -355,29 +433,37 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           leading: [
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: SearchSort.values.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final sort = SearchSort.values[index];
-                    final selected = sort == _sort;
-                    if (context.isM3) {
-                      return FilterChip(
-                        label: sort.label,
-                        selected: selected,
-                        onSelected: (_) => _switchSort(sort),
-                      );
-                    }
-                    return Chip(
-                      label: sort.label,
-                      selected: selected,
-                      onPressed: () => _switchSort(sort),
-                    );
-                  },
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: SearchSort.values.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final sort = SearchSort.values[index];
+                          final selected = sort == _sort;
+                          if (context.isM3) {
+                            return FilterChip(
+                              label: sort.label,
+                              selected: selected,
+                              onSelected: (_) => _switchSort(sort),
+                            );
+                          }
+                          return Chip(
+                            label: sort.label,
+                            selected: selected,
+                            onPressed: () => _switchSort(sort),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildFilterPill(context),
+                ],
               ),
             ),
           ],
@@ -568,6 +654,23 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     );
   }
 
+  Widget _buildFilterPill(BuildContext context) {
+    final active = _filter.activeCount;
+    final label = active > 0 ? '筛选 · $active' : '筛选';
+    if (context.isM3) {
+      return FilterChip(
+        label: label,
+        selected: active > 0,
+        onSelected: (_) => unawaited(_openFilterSheet()),
+      );
+    }
+    return Chip(
+      label: label,
+      selected: active > 0,
+      onPressed: () => unawaited(_openFilterSheet()),
+    );
+  }
+
   Widget _buildDiscover() {
     final settings = context.watch<Settings>();
     final history = settings.searchHistory;
@@ -575,9 +678,9 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     final shownHistory = _historyExpanded
         ? history
         : history.take(_historyPreviewCount).toList();
-    final children = <Widget>[];
+    final headerChildren = <Widget>[];
     if (history.isNotEmpty) {
-      children.add(
+      headerChildren.add(
         Row(
           children: [
             Text(
@@ -604,8 +707,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           ],
         ),
       );
-      children.add(const SizedBox(height: 8));
-      children.add(
+      headerChildren.add(const SizedBox(height: 8));
+      headerChildren.add(
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -619,17 +722,25 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           ],
         ),
       );
-      children.add(const SizedBox(height: 20));
+      headerChildren.add(const SizedBox(height: 20));
     }
 
     final boards = HotBoard.values
         .where((board) => settings.hotBoards.contains(board))
         .toList();
+    BlockMatcher matcher = BlockMatcher.empty;
+    BlockList? blockList;
+    try {
+      blockList = context.watch<BlockList>();
+      matcher = blockList.matcher;
+    } on Object {
+      blockList = null;
+      matcher = BlockMatcher.empty;
+    }
     if (boards.isNotEmpty) {
-      children.add(
+      headerChildren.add(
         Row(
           children: [
-            // 标题换成胶囊：点它开完整热搜榜（发现页只铺前 30 条，榜单页给全量）。
             HoboCard(
               radius: 999,
               padding: const EdgeInsets.fromLTRB(14, 6, 9, 6),
@@ -662,8 +773,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           ],
         ),
       );
-      children.add(const SizedBox(height: 8));
-      children.add(
+      headerChildren.add(const SizedBox(height: 8));
+      headerChildren.add(
         SizedBox(
           height: 40,
           child: ListView.separated(
@@ -693,16 +804,16 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           ),
         ),
       );
-      children.add(const SizedBox(height: 10));
+      headerChildren.add(const SizedBox(height: 10));
       if (_loadingHot) {
-        children.add(
+        headerChildren.add(
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
+            padding: EdgeInsets.symmetric(vertical: 20),
             child: Center(child: ActivityIndicator(size: 22)),
           ),
         );
       } else if (_hotError != null) {
-        children.add(
+        headerChildren.add(
           HoboEmpty(
             title: '热搜加载失败',
             message: _hotError,
@@ -710,46 +821,392 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           ),
         );
       } else {
-        BlockMatcher matcher = BlockMatcher.empty;
-        try {
-          matcher = context.watch<BlockList>().matcher;
-        } on Object {
-          matcher = BlockMatcher.empty;
-        }
         final visibleHot = matcher.isActive
             ? [
                 for (final item in _hot)
                   if (!matcher.shouldBlockHotItem(item)) item,
               ]
             : _hot;
-        children.add(
+        final cap = _hotExpanded ? 30 : _hotPreviewCount;
+        final shownHot = visibleHot.take(cap).toList();
+        headerChildren.add(
           HoboCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final item in visibleHot.take(30))
+                for (final item in shownHot)
                   HoboRow(
                     title: '${item.rank}. ${item.title}',
                     subtitle: item.label.isEmpty ? null : item.label,
                     onPressed: () => _submit(item.title),
+                  ),
+                if (visibleHot.length > _hotPreviewCount)
+                  HoboRow(
+                    title: _hotExpanded
+                        ? '收起热搜'
+                        : '展开更多（共 ${visibleHot.take(30).length} 条）',
+                    leading: GlyphIcon(
+                      _hotExpanded ? HoboGlyphs.top : Glyphs.chevronDown,
+                      size: 16,
+                    ),
+                    onPressed: () =>
+                        setState(() => _hotExpanded = !_hotExpanded),
                   ),
               ],
             ),
           ),
         );
       }
+      headerChildren.add(const SizedBox(height: 22));
     }
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        pageTopInset(context),
-        16,
-        pageBottomInset(context),
+    // ---- 发现页推荐博文（对标官方版 Discover 推荐流） ----
+    final discoverFeed = _discoverFeeds[_discoverChannel] ??
+        _ensureDiscoverFeed(_discoverChannel);
+    final rawPosts = discoverFeed.items;
+    final visiblePosts = matcher.isActive
+        ? [
+            for (final status in rawPosts)
+              if (!matcher.shouldBlockStatus(status)) status,
+          ]
+        : rawPosts;
+    if (matcher.isActive && blockList != null) {
+      for (final status in rawPosts) {
+        if (matcher.shouldBlockStatus(status)) {
+          final hitId = matcher.matchedBlackRuleIdForStatus(status);
+          if (hitId != null) blockList.recordHit(hitId, status.id);
+        }
+      }
+    }
+
+    headerChildren.add(
+      Row(
+        children: [
+          Text(
+            '推荐博文',
+            style: AppTextStyle.headline.of(context).copyWith(
+              fontSize: 15,
+              color: context.colorScheme.onSurface,
+            ),
+          ),
+          const Spacer(),
+          IconButton(
+            onPressed: discoverFeed.refresh,
+            tooltip: '刷新推荐',
+            icon: const GlyphIcon(HoboGlyphs.refresh, size: 18),
+          ),
+        ],
       ),
-      children: children,
+    );
+    headerChildren.add(const SizedBox(height: 8));
+    headerChildren.add(
+      SizedBox(
+        height: 40,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: DiscoverChannel.values.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final channel = DiscoverChannel.values[index];
+            final selected = channel == _discoverChannel;
+            if (context.isM3) {
+              return FilterChip(
+                label: channel.label,
+                selected: selected,
+                onSelected: (_) => _switchDiscoverChannel(channel),
+              );
+            }
+            return Chip(
+              label: channel.label,
+              selected: selected,
+              onPressed: () => _switchDiscoverChannel(channel),
+            );
+          },
+        ),
+      ),
+    );
+    headerChildren.add(const SizedBox(height: 10));
+
+    final selection = DetailPaneScope.maybeOf(context)?.selection;
+    final topPad = pageTopInset(context);
+    final bottomPad = pageBottomInset(context);
+
+    return HoboRefresh(
+      onRefresh: _refreshDiscover,
+      refreshing: discoverFeed.refreshing && rawPosts.isNotEmpty,
+      topInset: topPad,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n.metrics.axis == Axis.vertical &&
+              n.metrics.extentAfter < 600) {
+            _scheduleDiscoverMore(discoverFeed);
+          }
+          return false;
+        },
+        child: CustomScrollView(
+          controller: _discoverScroll,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: ClampingScrollPhysics(),
+          ),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, topPad, 16, 0),
+              sliver: SliverList.list(children: headerChildren),
+            ),
+            if (discoverFeed.loading && visiblePosts.isEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Center(child: ActivityIndicator(size: 22)),
+                ),
+              )
+            else if (visiblePosts.isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  child: HoboEmpty(
+                    title: discoverFeed.error ?? '暂时没有推荐博文',
+                    message: discoverFeed.error == null ? '下拉或换个频道试试' : '稍后重试',
+                    action: TextButton(
+                      onPressed: discoverFeed.refresh,
+                      child: const Text('重试'),
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
+                sliver: SliverList.builder(
+                  itemCount: visiblePosts.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index >= visiblePosts.length) {
+                      return HoboListFooter(
+                        loading: discoverFeed.loadingMore,
+                        atEnd: discoverFeed.atEnd,
+                      );
+                    }
+                    final status = visiblePosts[index];
+                    final quotedBlocked =
+                        status.retweeted != null &&
+                        matcher.shouldBlockQuoted(status.retweeted!);
+                    return Padding(
+                      key: ValueKey('disc-${_discoverChannel.name}-${status.id}'),
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: StatusCard(
+                        status: status,
+                        selected: selection != null && selection == status.id,
+                        quotedBlocked: quotedBlocked,
+                        onOpen: () => openStatus(context, status),
+                        onOpenQuoted: quotedBlocked
+                            ? null
+                            : (quoted) => openStatus(context, quoted),
+                        onOpenArticle: (article) =>
+                            openArticle(context, article),
+                        onUser: (user) => openUser(context, user),
+                        onImage: (pics, i) =>
+                            openImages(context, pics: pics, index: i),
+                        onVideo: (videos, i) =>
+                            openVideos(context, videos, index: i),
+                        onLink: (url) => handleLink(context, url),
+                        onLike: () => unawaited(
+                          toggleStatusLike(context, discoverFeed, status),
+                        ),
+                        onRepost: () => unawaited(
+                          repostStatus(context, discoverFeed, status),
+                        ),
+                        onComment: () => openStatus(context, status),
+                        onEditHistory: () =>
+                            openStatusEditHistory(context, status),
+                        onQuotedEditHistory: (quoted) =>
+                            openStatusEditHistory(context, quoted),
+                        onLongPress: () => showStatusActions(context, status),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
+}
+
+Future<SearchFilter?> _showSearchFilterSheet(
+  BuildContext context,
+  SearchFilter initial,
+) {
+  var current = initial;
+  return showSheet<SearchFilter>(
+    context: context,
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (ctx, setSheetState) {
+        Widget sectionTitle(String text) => Padding(
+          padding: const EdgeInsets.only(top: 12, bottom: 8),
+          child: Text(
+            text,
+            style: AppTextStyle.subheadline.of(ctx).copyWith(
+              fontWeight: FontWeight.w600,
+              color: ctx.colorScheme.onSurface,
+            ),
+          ),
+        );
+
+        String fmtDate(DateTime? d) => d == null
+            ? '未选择'
+            : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '高级搜索筛选',
+                      style: AppTextStyle.title3.of(ctx).copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: ctx.colorScheme.onSurface,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () =>
+                          setSheetState(() => current = SearchFilter.empty),
+                      child: const Text('重置'),
+                    ),
+                  ],
+                ),
+                sectionTitle('发布时间'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final range in SearchTimeRange.values)
+                      Chip(
+                        label: range.label,
+                        selected: current.timeRange == range,
+                        onPressed: () => setSheetState(() {
+                          current = current.copyWith(
+                            timeRange: range,
+                            clearDates: range != SearchTimeRange.custom,
+                          );
+                        }),
+                      ),
+                  ],
+                ),
+                if (current.timeRange == SearchTimeRange.custom) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () async {
+                            final picked = await _pickDateText(
+                              ctx,
+                              '开始日期（YYYY-MM-DD）',
+                              current.startDate,
+                            );
+                            if (picked != null) {
+                              setSheetState(
+                                () => current = current.copyWith(
+                                  startDate: picked,
+                                ),
+                              );
+                            }
+                          },
+                          child: Text('起：${fmtDate(current.startDate)}'),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () async {
+                            final picked = await _pickDateText(
+                              ctx,
+                              '结束日期（YYYY-MM-DD）',
+                              current.endDate,
+                            );
+                            if (picked != null) {
+                              setSheetState(
+                                () => current = current.copyWith(
+                                  endDate: picked,
+                                ),
+                              );
+                            }
+                          },
+                          child: Text('止：${fmtDate(current.endDate)}'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                sectionTitle('内容类型'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final media in SearchMediaType.values)
+                      Chip(
+                        label: media.label,
+                        selected: current.mediaType == media,
+                        onPressed: () => setSheetState(
+                          () => current = current.copyWith(mediaType: media),
+                        ),
+                      ),
+                  ],
+                ),
+                sectionTitle('用户范围'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final scope in SearchUserScope.values)
+                      Chip(
+                        label: scope.label,
+                        selected: current.userScope == scope,
+                        onPressed: () => setSheetState(
+                          () => current = current.copyWith(userScope: scope),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(current),
+                    child: const Text('应用筛选'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+Future<DateTime?> _pickDateText(
+  BuildContext context,
+  String title,
+  DateTime? initial,
+) async {
+  final text = await showHoboInputDialog(
+    context,
+    title: title,
+    hint: '例如 2026-12-01',
+    initial: initial == null
+        ? ''
+        : '${initial.year}-${initial.month.toString().padLeft(2, '0')}-${initial.day.toString().padLeft(2, '0')}',
+  );
+  if (text == null || text.trim().isEmpty) return null;
+  return DateTime.tryParse(text.trim());
 }
 
 /// 搜索候选项中的已关注博主推荐行：展示头像、高亮昵称、关注身份标签与简介，点按直达主页。

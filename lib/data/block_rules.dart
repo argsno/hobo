@@ -15,7 +15,9 @@ import 'store.dart';
 enum BlockRuleType {
   keyword('关键词'),
   user('用户'),
-  topic('话题');
+  topic('话题'),
+  source('来源小尾巴'),
+  noRetweetUser('不看转发');
 
   const BlockRuleType(this.label);
 
@@ -32,6 +34,24 @@ enum BlockRuleType {
   }
 }
 
+/// 命中黑名单规则后的处理动作（对标 YAWF 过滤动作）。
+enum BlockAction {
+  hide('彻底隐藏'),
+  collapse('折叠提示'),
+  highlight('高亮标记');
+
+  const BlockAction(this.label);
+
+  final String label;
+
+  static BlockAction fromName(String? raw) {
+    for (final value in values) {
+      if (value.name == raw) return value;
+    }
+    return hide;
+  }
+}
+
 class BlockRule {
   const BlockRule({
     this.id = 0,
@@ -40,6 +60,7 @@ class BlockRule {
     this.label = '',
     this.isRegex = false,
     this.isWhitelist = false,
+    this.action = BlockAction.hide,
     this.createdAt = 0,
     this.hitCount = 0,
   });
@@ -52,6 +73,9 @@ class BlockRule {
   final String label;
   final bool isRegex;
   final bool isWhitelist;
+
+  /// 命中动作：隐藏 / 折叠成单行提示（可点开）/ 高亮标记。
+  final BlockAction action;
   final int createdAt;
 
   /// 本机累计命中次数（仅统计黑名单/白名单生效时匹配到的不同条目）。
@@ -66,6 +90,7 @@ class BlockRule {
     String? label,
     bool? isRegex,
     bool? isWhitelist,
+    BlockAction? action,
     int? createdAt,
     int? hitCount,
   }) => BlockRule(
@@ -75,6 +100,7 @@ class BlockRule {
     label: label ?? this.label,
     isRegex: isRegex ?? this.isRegex,
     isWhitelist: isWhitelist ?? this.isWhitelist,
+    action: action ?? this.action,
     createdAt: createdAt ?? this.createdAt,
     hitCount: hitCount ?? this.hitCount,
   );
@@ -86,6 +112,7 @@ class BlockRule {
     if (label.isNotEmpty) 'label': label,
     if (isRegex) 'is_regex': true,
     if (isWhitelist) 'is_whitelist': true,
+    if (action != BlockAction.hide) 'action': action.name,
     'created_at': createdAt,
     if (hitCount > 0) 'hit_count': hitCount,
   };
@@ -113,10 +140,23 @@ class BlockRule {
       label: o['label']?.toString().trim() ?? '',
       isRegex: asBool(o['is_regex']),
       isWhitelist: asBool(o['is_whitelist']),
+      action: BlockAction.fromName(o['action']?.toString()),
       createdAt: asInt(o['created_at']),
       hitCount: asInt(o['hit_count']).clamp(0, 1 << 30),
     );
   }
+}
+
+/// 判定被转发的原微博是否属于「已删除 / 不可见」空转发。
+bool looksLikeEmptyRetweet(Status status) {
+  final rt = status.retweeted;
+  if (rt == null) return false;
+  final text = rt.plainText.trim();
+  if (text.isEmpty && rt.media.isEmpty) return true;
+  return text.contains('抱歉，此微博已被作者删除') ||
+      text.contains('该微博已不可见') ||
+      text.contains('此微博已不可见') ||
+      text.contains('由于作者设置，你暂时没有这条微博的查看权限');
 }
 
 /// 常见的购物 / 返利 / 带货推广特征域名与链接关键字。
@@ -186,7 +226,11 @@ class _CompiledRule {
   }
 
   bool matchesUser(User? user) {
-    if (user == null || rule.type != BlockRuleType.user) return false;
+    if (user == null ||
+        (rule.type != BlockRuleType.user &&
+            rule.type != BlockRuleType.noRetweetUser)) {
+      return false;
+    }
     final uid = user.id.trim().toLowerCase();
     final name = user.name.trim().toLowerCase();
     if (lowerValue.isEmpty) return false;
@@ -194,6 +238,15 @@ class _CompiledRule {
     // 老规则或用户手动填昵称时兼容按昵称精确匹配。
     if (name.isNotEmpty && name == lowerValue) return true;
     return false;
+  }
+
+  bool matchesSource(String source) {
+    if (rule.type != BlockRuleType.source ||
+        source.isEmpty ||
+        lowerValue.isEmpty) {
+      return false;
+    }
+    return source.toLowerCase().contains(lowerValue);
   }
 
   bool matchesText(String text) {
@@ -208,9 +261,30 @@ class _CompiledRule {
         final lower = text.toLowerCase();
         return lower.contains('#$lowerValue#') || lower.contains(lowerValue);
       case BlockRuleType.user:
+      case BlockRuleType.noRetweetUser:
+      case BlockRuleType.source:
         return false;
     }
   }
+}
+
+/// 规则评估结果：允许放行、彻底隐藏、折叠成提示条、或高亮标记。
+class BlockEvalResult {
+  const BlockEvalResult({
+    this.action,
+    this.ruleId,
+    this.reason = '',
+  });
+
+  static const allow = BlockEvalResult();
+
+  final BlockAction? action;
+  final int? ruleId;
+  final String reason;
+
+  bool get shouldHide => action == BlockAction.hide;
+  bool get shouldCollapse => action == BlockAction.collapse;
+  bool get shouldHighlight => action == BlockAction.highlight;
 }
 
 /// 预编译的屏蔽匹配器：列表滚动过滤时避免重复编译正则。
@@ -220,6 +294,8 @@ class BlockMatcher {
     required this.blockVideoStatus,
     this.blockRetweetStatus = false,
     this.blockPromoLinks = false,
+    this.blockEmptyRetweet = false,
+    this.blockFastRepost = false,
     required List<BlockRule> rules,
   }) : _white = [
          for (final r in rules)
@@ -235,6 +311,8 @@ class BlockMatcher {
     blockVideoStatus: false,
     blockRetweetStatus: false,
     blockPromoLinks: false,
+    blockEmptyRetweet: false,
+    blockFastRepost: false,
     rules: const [],
   );
 
@@ -242,6 +320,8 @@ class BlockMatcher {
   final bool blockVideoStatus;
   final bool blockRetweetStatus;
   final bool blockPromoLinks;
+  final bool blockEmptyRetweet;
+  final bool blockFastRepost;
   final List<_CompiledRule> _white;
   final List<_CompiledRule> _black;
 
@@ -250,38 +330,64 @@ class BlockMatcher {
       (blockVideoStatus ||
           blockRetweetStatus ||
           blockPromoLinks ||
+          blockEmptyRetweet ||
+          blockFastRepost ||
           _black.isNotEmpty);
 
+  /// 完整评估单条微博命中动作（白名单优先放行）。
+  BlockEvalResult evaluateStatus(Status status) {
+    if (!enabled) return BlockEvalResult.allow;
+    if (_findRuleForStatus(_white, status) != null) return BlockEvalResult.allow;
+    if (blockFastRepost && status.isFastRepost) {
+      return const BlockEvalResult(action: BlockAction.hide, reason: '快转微博');
+    }
+    if (blockEmptyRetweet && looksLikeEmptyRetweet(status)) {
+      return const BlockEvalResult(action: BlockAction.hide, reason: '原博已删除');
+    }
+    if (blockRetweetStatus && status.retweeted != null) {
+      return const BlockEvalResult(action: BlockAction.hide, reason: '转发微博');
+    }
+    if (blockVideoStatus &&
+        (status.videos.isNotEmpty ||
+            status.retweeted?.videos.isNotEmpty == true)) {
+      return const BlockEvalResult(action: BlockAction.hide, reason: '视频微博');
+    }
+    if (blockPromoLinks && looksLikePromoLinkStatus(status)) {
+      return const BlockEvalResult(action: BlockAction.hide, reason: '推广外链');
+    }
+    final hit = _findRuleForStatus(_black, status);
+    if (hit == null) return BlockEvalResult.allow;
+    final reason = switch (hit.rule.type) {
+      BlockRuleType.source => '来源：${hit.rule.displayTitle}',
+      BlockRuleType.noRetweetUser => '不看 @${hit.rule.displayTitle} 的转发',
+      BlockRuleType.user => '用户：${hit.rule.displayTitle}',
+      BlockRuleType.topic => '话题：#${hit.rule.displayTitle}#',
+      BlockRuleType.keyword => '规则：${hit.rule.displayTitle}',
+    };
+    return BlockEvalResult(
+      action: hit.rule.action,
+      ruleId: hit.rule.id,
+      reason: reason,
+    );
+  }
+
   /// 判断单条微博是否应隐藏。白名单命中优先放行。
-  bool shouldBlockStatus(Status status) => _evaluateStatus(status) == true;
+  bool shouldBlockStatus(Status status) => evaluateStatus(status).shouldHide;
 
   /// 返回命中的黑名单规则 id（若由白名单放行或内置开关命中则返回 null）。
   int? matchedBlackRuleIdForStatus(Status status) {
     if (!enabled) return null;
-    if (_findMatchStatus(_white, status) != null) return null;
-    return _findMatchStatus(_black, status);
-  }
-
-  /// 返回命中的规则 id（白名单优先）及其是否应隐藏。
-  bool? _evaluateStatus(Status status) {
-    if (!enabled) return false;
-    if (_findMatchStatus(_white, status) != null) return false;
-    if (blockRetweetStatus && status.retweeted != null) return true;
-    if (blockVideoStatus &&
-        (status.videos.isNotEmpty ||
-            status.retweeted?.videos.isNotEmpty == true)) {
-      return true;
-    }
-    if (blockPromoLinks && looksLikePromoLinkStatus(status)) return true;
-    return _findMatchStatus(_black, status) != null;
+    if (_findRuleForStatus(_white, status) != null) return null;
+    return _findRuleForStatus(_black, status)?.rule.id;
   }
 
   /// 判断被转发的原微博本身是否命中屏蔽（仅看原博内容与作者）。
   bool shouldBlockQuoted(Status quoted) {
     if (!enabled) return false;
-    if (_findMatchStatus(_white, quoted) != null) return false;
+    if (_findRuleForStatus(_white, quoted) != null) return false;
     if (blockPromoLinks && looksLikePromoLinkStatus(quoted)) return true;
-    return _findMatchStatus(_black, quoted) != null;
+    final hit = _findRuleForStatus(_black, quoted);
+    return hit != null && hit.rule.action == BlockAction.hide;
   }
 
   /// 判断单条评论（或楼中楼回复）是否应隐藏。
@@ -303,19 +409,24 @@ class BlockMatcher {
     final title = item.title;
     if (title.isEmpty) return false;
     for (final c in _white) {
-      if (c.rule.type != BlockRuleType.user && c.matchesText(title)) {
+      if ((c.rule.type == BlockRuleType.keyword ||
+              c.rule.type == BlockRuleType.topic) &&
+          c.matchesText(title)) {
         return false;
       }
     }
     for (final c in _black) {
-      if (c.rule.type != BlockRuleType.user && c.matchesText(title)) {
+      if ((c.rule.type == BlockRuleType.keyword ||
+              c.rule.type == BlockRuleType.topic) &&
+          c.rule.action == BlockAction.hide &&
+          c.matchesText(title)) {
         return true;
       }
     }
     return false;
   }
 
-  int? _findMatchStatus(List<_CompiledRule> rules, Status status) {
+  _CompiledRule? _findRuleForStatus(List<_CompiledRule> rules, Status status) {
     if (rules.isEmpty) return null;
     final text = status.plainText;
     final rt = status.retweeted;
@@ -324,13 +435,22 @@ class BlockMatcher {
       switch (c.rule.type) {
         case BlockRuleType.user:
           if (c.matchesUser(status.user) || c.matchesUser(rt?.user)) {
-            return c.rule.id;
+            return c;
+          }
+        case BlockRuleType.noRetweetUser:
+          if (rt != null && c.matchesUser(status.user)) {
+            return c;
+          }
+        case BlockRuleType.source:
+          if (c.matchesSource(status.source) ||
+              (rt != null && c.matchesSource(rt.source))) {
+            return c;
           }
         case BlockRuleType.keyword:
         case BlockRuleType.topic:
           if (c.matchesText(text) ||
               (rtText.isNotEmpty && c.matchesText(rtText))) {
-            return c.rule.id;
+            return c;
           }
       }
     }
@@ -348,6 +468,13 @@ class BlockMatcher {
           if (c.matchesUser(comment.user) || c.matchesUser(reply?.user)) {
             return c.rule.id;
           }
+        case BlockRuleType.source:
+          if (c.matchesSource(comment.source) ||
+              (reply != null && c.matchesSource(reply.source))) {
+            return c.rule.id;
+          }
+        case BlockRuleType.noRetweetUser:
+          break;
         case BlockRuleType.keyword:
         case BlockRuleType.topic:
           if (c.matchesText(text) ||
@@ -386,7 +513,9 @@ class BlockList extends ChangeNotifier {
     if (_matcher.enabled != _settings.enableBlock ||
         _matcher.blockVideoStatus != _settings.blockVideoStatus ||
         _matcher.blockRetweetStatus != _settings.blockRetweetStatus ||
-        _matcher.blockPromoLinks != _settings.blockPromoLinks) {
+        _matcher.blockPromoLinks != _settings.blockPromoLinks ||
+        _matcher.blockEmptyRetweet != _settings.blockEmptyRetweet ||
+        _matcher.blockFastRepost != _settings.blockFastRepost) {
       _rebuildMatcher();
       if (!_disposed) notifyListeners();
     }
@@ -398,6 +527,8 @@ class BlockList extends ChangeNotifier {
       blockVideoStatus: _settings.blockVideoStatus,
       blockRetweetStatus: _settings.blockRetweetStatus,
       blockPromoLinks: _settings.blockPromoLinks,
+      blockEmptyRetweet: _settings.blockEmptyRetweet,
+      blockFastRepost: _settings.blockFastRepost,
       rules: _rules,
     );
   }
@@ -539,6 +670,7 @@ class BlockList extends ChangeNotifier {
     String label = '',
     bool isRegex = false,
     bool isWhitelist = false,
+    BlockAction action = BlockAction.hide,
   }) {
     final cleanValue = value.trim();
     final cleanLabel = label.trim();
@@ -552,6 +684,7 @@ class BlockList extends ChangeNotifier {
     if (existingIdx >= 0) {
       final updated = _rules[existingIdx].copyWith(
         label: cleanLabel.isNotEmpty ? cleanLabel : _rules[existingIdx].label,
+        action: action,
       );
       _rules[existingIdx] = updated;
       _persistAndNotify();
@@ -564,11 +697,42 @@ class BlockList extends ChangeNotifier {
       label: cleanLabel,
       isRegex: isRegex,
       isWhitelist: isWhitelist,
+      action: action,
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
     _rules.insert(0, rule);
     _persistAndNotify();
     return rule;
+  }
+
+  bool isUserNoRetweet(String uid) {
+    final clean = uid.trim();
+    if (clean.isEmpty) return false;
+    return _rules.any(
+      (r) =>
+          !r.isWhitelist &&
+          r.type == BlockRuleType.noRetweetUser &&
+          r.value.trim() == clean,
+    );
+  }
+
+  /// 一键「不看 TA 的转发」（保留其原创微博）。
+  bool toggleNoRetweetUser(User user) {
+    final uid = user.id.trim();
+    if (uid.isEmpty) return false;
+    final exists = isUserNoRetweet(uid);
+    if (exists) {
+      _rules.removeWhere(
+        (r) =>
+            !r.isWhitelist &&
+            r.type == BlockRuleType.noRetweetUser &&
+            r.value.trim() == uid,
+      );
+      _persistAndNotify();
+      return false;
+    }
+    addRule(type: BlockRuleType.noRetweetUser, value: uid, label: user.name);
+    return true;
   }
 
   void updateRule(BlockRule rule) {

@@ -106,6 +106,7 @@ void main() {
 
     tearDown(() async {
       blockList.dispose();
+      await store.flushWrites();
       if (await dir.exists()) await dir.delete(recursive: true);
     });
 

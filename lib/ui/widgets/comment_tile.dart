@@ -330,6 +330,14 @@ class CommentTile extends StatelessWidget {
                 const SizedBox(width: 6),
                 const _AuthorBadge(),
               ],
+              if (comment.isTop) ...[
+                const SizedBox(width: 6),
+                const _MetaPillBadge(label: '置顶', highlight: true),
+              ],
+              if (comment.isLikedByAuthor) ...[
+                const SizedBox(width: 6),
+                const _MetaPillBadge(label: '博主赞过'),
+              ],
             ],
           ),
           if (showMeta && meta.isNotEmpty) ...[
@@ -772,6 +780,36 @@ class _AuthorBadge extends StatelessWidget {
               fontWeight: FontWeight.w600,
               color: context.colorScheme.primary,
             ),
+      ),
+    );
+  }
+}
+
+class _MetaPillBadge extends StatelessWidget {
+  const _MetaPillBadge({required this.label, this.highlight = false});
+
+  final String label;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: ShapeDecoration(
+        color: highlight
+            ? scheme.primary.withValues(alpha: 0.14)
+            : scheme.surfaceContainerHighest,
+        shape: AppShape.xs,
+      ),
+      child: Text(
+        label,
+        style: AppTextStyle.caption2.of(context).copyWith(
+          fontSize: 9.5,
+          height: 1.1,
+          fontWeight: FontWeight.w600,
+          color: highlight ? scheme.primary : scheme.onSurfaceVariant,
+        ),
       ),
     );
   }

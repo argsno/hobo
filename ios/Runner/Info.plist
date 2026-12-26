@@ -75,5 +75,9 @@
 	<string>将微博里的图片、实况图和视频保存到你的相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>从相册选择图片，用于发微博、回复、设置自定义背景与个人页头图。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>

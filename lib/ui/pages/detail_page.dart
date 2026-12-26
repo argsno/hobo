@@ -10,6 +10,7 @@ import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
+import '../../data/translator.dart';
 import '../routes.dart';
 import '../theme.dart' show formatCount;
 import '../widgets/capsule.dart';
@@ -51,6 +52,8 @@ class DetailPage extends StatefulWidget {
 class _DetailPageState extends State<DetailPage> {
   final List<Comment> _comments = [];
   Status? _status;
+  String? _translatedStatus;
+  bool _translatingStatus = false;
   bool _loading = true;
   bool _loadingComments = true;
   bool _loadingMore = false;
@@ -125,6 +128,30 @@ class _DetailPageState extends State<DetailPage> {
       _sort = CommentSort.hot;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadAll());
+  }
+
+  Future<void> _toggleTranslateStatus(Status status) async {
+    if (_translatedStatus != null) {
+      setState(() => _translatedStatus = null);
+      return;
+    }
+    if (_translatingStatus) return;
+    setState(() => _translatingStatus = true);
+    try {
+      final result = await Translator.translate(
+        status.plainText,
+        repo: context.read<Repo>(),
+        settings: context.read<Settings>(),
+      );
+      if (!mounted) return;
+      setState(() => _translatedStatus = result);
+    } on Object catch (e) {
+      if (mounted) {
+        showHoboToast(context, '翻译失败：$e（可在设置里配置翻译引擎）', level: BannerLevel.warning);
+      }
+    } finally {
+      if (mounted) setState(() => _translatingStatus = false);
+    }
   }
 
   Future<void> _loadAll() async {
@@ -624,6 +651,7 @@ class _DetailPageState extends State<DetailPage> {
         status: status,
         detail: true,
         showActions: false,
+        translatedText: _translatedStatus,
         onOpen: null,
         onOpenQuoted: (quoted) => openStatus(context, quoted),
         onOpenArticle: (article) => openArticle(context, article),
@@ -738,6 +766,19 @@ class _DetailPageState extends State<DetailPage> {
             ),
             const Spacer(),
             if (_tab == _DetailTab.comments) ...[
+              IconButton(
+                onPressed: _translatingStatus
+                    ? null
+                    : () => unawaited(_toggleTranslateStatus(status)),
+                tooltip: _translatedStatus != null ? '隐藏译文' : '翻译正文',
+                icon: GlyphIcon(
+                  HoboGlyphs.link,
+                  size: 17,
+                  color: _translatedStatus != null
+                      ? context.colorScheme.primary
+                      : context.colorScheme.onSurfaceVariant,
+                ),
+              ),
               // 官方评论区那样：右侧一个「按热度 / 按时间」的切换。
               context.isM3
                   ? FilterChip(

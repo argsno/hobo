@@ -11,6 +11,7 @@ import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/qr_login_sheet.dart';
 
 /// 网页登录。登录页与 App 共用系统 CookieManager：登录完成后把整表读出来落盘。
 class LoginPage extends StatefulWidget {
@@ -273,13 +274,25 @@ class _LoginPageState extends State<LoginPage> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   _FootButton(
+                    label: '扫码登录',
+                    onPressed: () async {
+                      final ok = await showQrLoginDialog(context);
+                      if (ok == true && mounted) {
+                        _loggedIn = true;
+                        context.read<Settings>().applyLocalMode(false);
+                        Navigator.of(context).pop(true);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 10),
+                  _FootButton(
                     label: '粘贴 Cookie',
                     onPressed: _manualCookie,
                   ),
                   if (!widget.addAccount) ...[
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     _FootButton(
-                      label: '不登录，纯本地浏览',
+                      label: '纯本地浏览',
                       onPressed: () async {
                         await context.read<Repo>().enterLocalMode();
                         if (!mounted) return;

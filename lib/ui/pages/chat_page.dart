@@ -506,38 +506,99 @@ class _ChatPageState extends State<ChatPage>
           final peerUid = !mine && message.senderId.isNotEmpty
               ? message.senderId
               : widget.uid;
-          return _Bubble(
-            key: ValueKey(message.id),
-            message: message,
-            mine: mine,
-            avatar: widget.avatar,
-            ownAvatar: ownAvatar,
-            onAvatarTap: peerUid.isEmpty
+          return GestureDetector(
+            onLongPress: message.isNotice
                 ? null
-                : () => openUserById(context, peerUid),
-            onOwnAvatarTap: _myUid.isEmpty
-                ? null
-                : () => openUserById(context, _myUid),
-            onRetry: message.failed
-                ? () {
-                    setState(() => _messages.remove(message));
-                    _input.text = message.text;
-                    _sendText();
-                  }
-                : null,
-            onImageTap: () => openImages(
-              context,
-              pics: [
-                Pic(
-                  thumb: message.thumbUrl,
-                  large: message.imageUrl,
-                ),
-              ],
-              index: 0,
+                : () => unawaited(_showMessageActions(message, mine: mine)),
+            child: _Bubble(
+              key: ValueKey(message.id),
+              message: message,
+              mine: mine,
+              avatar: widget.avatar,
+              ownAvatar: ownAvatar,
+              onAvatarTap: peerUid.isEmpty
+                  ? null
+                  : () => openUserById(context, peerUid),
+              onOwnAvatarTap: _myUid.isEmpty
+                  ? null
+                  : () => openUserById(context, _myUid),
+              onRetry: message.failed
+                  ? () {
+                      setState(() => _messages.remove(message));
+                      _input.text = message.text;
+                      _sendText();
+                    }
+                  : null,
+              onImageTap: () => openImages(
+                context,
+                pics: [
+                  Pic(
+                    thumb: message.thumbUrl,
+                    large: message.imageUrl,
+                  ),
+                ],
+                index: 0,
+              ),
             ),
           );
         },
       ),
+    );
+  }
+
+  Future<void> _showMessageActions(
+    ChatMessage message, {
+    required bool mine,
+  }) async {
+    final repo = context.read<Repo>();
+    await showHoboActionSheet(
+      context,
+      title: '消息操作',
+      actions: [
+        if (message.text.isNotEmpty)
+          ('复制消息', () => copyText(context, chatPlainText(message.text))),
+        if (mine && !message.pending && !message.failed)
+          (
+            '撤回消息',
+            () => unawaited(() async {
+              try {
+                await repo.recallDirectMessage(message.id, gid: widget.gid);
+                if (!mounted) return;
+                setState(() {
+                  final i = _messages.indexWhere((m) => m.id == message.id);
+                  if (i >= 0) {
+                    _messages[i] = message.copyWith(
+                      recalled: true,
+                      text: '你撤回了一条消息',
+                    );
+                  }
+                });
+                showHoboToast(context, '已撤回');
+              } on Object catch (e) {
+                if (mounted) {
+                  showHoboToast(context, '撤回失败：$e', level: BannerLevel.error);
+                }
+              }
+            }()),
+          ),
+        (
+          '删除记录',
+          () => unawaited(() async {
+            try {
+              if (!message.pending && !message.failed) {
+                await repo.deleteDirectMessage(message.id, gid: widget.gid);
+              }
+              if (!mounted) return;
+              setState(() => _messages.removeWhere((m) => m.id == message.id));
+              showHoboToast(context, '已删除');
+            } on Object catch (e) {
+              if (mounted) {
+                showHoboToast(context, '删除失败：$e', level: BannerLevel.error);
+              }
+            }
+          }()),
+        ),
+      ],
     );
   }
 
@@ -677,6 +738,137 @@ class _Bubble extends StatelessWidget {
                 width: maxWidth,
                 height: maxWidth * 0.75,
                 fit: BoxFit.cover,
+              ),
+            ),
+          )
+        : message.isVideo
+        ? GestureDetector(
+            onTap: () => openVideo(
+              context,
+              VideoInfo(
+                title: '私信视频',
+                cover: message.videoCover,
+                url: message.videoUrl,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
+              child: SizedBox(
+                width: maxWidth * 0.85,
+                height: maxWidth * 0.55,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (message.videoCover.isNotEmpty)
+                      RemoteImage(url: message.videoCover, fit: BoxFit.cover)
+                    else
+                      const ColoredBox(color: Color(0xFF1A1A1A)),
+                    const Center(
+                      child: GlyphIcon(
+                        HoboGlyphs.play,
+                        size: 32,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : message.isVoice
+        ? GestureDetector(
+            onTap: () {
+              if (message.voiceUrl.isNotEmpty) {
+                openVideo(
+                  context,
+                  VideoInfo(
+                    title: '语音消息',
+                    cover: '',
+                    url: message.voiceUrl,
+                  ),
+                );
+              }
+            },
+            child: Container(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: ShapeDecoration(
+                color: mine
+                    ? context.colorScheme.primary
+                    : context.colorScheme.surfaceContainerHigh,
+                shape: AppShape.all(context.corner(AppCorner.lg)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GlyphIcon(
+                    HoboGlyphs.volumeOn,
+                    size: 16,
+                    color: mine
+                        ? context.colorScheme.onPrimary
+                        : context.colorScheme.onSurface,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    message.voiceDuration > 0
+                        ? '${message.voiceDuration}" 语音消息'
+                        : '语音消息',
+                    style: AppTextStyle.body.of(context).copyWith(
+                      fontSize: 13.5,
+                      color: mine
+                          ? context.colorScheme.onPrimary
+                          : context.colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : message.isCard
+        ? GestureDetector(
+            onTap: () {
+              if (message.cardStatusId.isNotEmpty) {
+                openStatusById(
+                  context,
+                  message.cardStatusId,
+                  message.cardStatusId,
+                );
+              } else if (message.cardUrl.isNotEmpty) {
+                handleLink(context, message.cardUrl);
+              }
+            },
+            child: Container(
+              width: maxWidth,
+              padding: const EdgeInsets.all(12),
+              decoration: ShapeDecoration(
+                color: context.colorScheme.surfaceContainerHigh,
+                shape: AppShape.all(context.corner(AppCorner.md)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (message.cardTitle.isNotEmpty)
+                    Text(
+                      message.cardTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.subheadline.of(context).copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: context.colorScheme.onSurface,
+                      ),
+                    ),
+                  if (message.cardText.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      message.cardText,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.caption1.of(context).copyWith(
+                        color: context.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           )

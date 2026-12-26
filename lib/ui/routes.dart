@@ -13,7 +13,10 @@ import '../data/repo.dart';
 import '../data/store.dart';
 import '../data/super_topic_id.dart';
 import '../data/system_share.dart';
+import '../data/translator.dart';
 import 'nav.dart';
+import 'pages/archive_page.dart';
+import 'pages/blacklist_page.dart';
 import 'pages/chat_page.dart' as chat;
 import 'pages/article_page.dart';
 import 'pages/background_settings_page.dart';
@@ -213,6 +216,8 @@ Future<bool?> openCompose(
   String initialText = '',
   List<String> initialImages = const [],
   int? draftTime,
+  String? editStatusId,
+  String? editStatusMid,
 }) {
   final repo = context.read<Repo>();
   if (!repo.hasSession()) {
@@ -226,6 +231,8 @@ Future<bool?> openCompose(
       initialText: initialText,
       initialImages: initialImages,
       draftTime: draftTime,
+      editStatusId: editStatusId,
+      editStatusMid: editStatusMid,
     ),
   );
 }
@@ -338,6 +345,183 @@ void openRelations(
     context,
     RelationsPage(uid: uid, name: name, kind: kind),
   );
+}
+
+void openCommonFollows(
+  BuildContext context, {
+  required String uid,
+  required String name,
+}) {
+  pushPage(
+    context,
+    RelationsPage(
+      uid: uid,
+      name: name,
+      kind: RelationKind.following,
+      commonOnly: true,
+    ),
+  );
+}
+
+void openBlacklist(BuildContext context) {
+  pushPage(context, const BlacklistPage());
+}
+
+void openArchiveStatus(BuildContext context, Status status) {
+  pushPage(
+    context,
+    ArchiveExportPage(
+      singleStatus: status,
+      title: '导出单条归档',
+    ),
+  );
+}
+
+void openBatchArchive(
+  BuildContext context, {
+  required String title,
+  required List<Status> statuses,
+}) {
+  pushPage(
+    context,
+    ArchiveExportPage(
+      title: title,
+      batchStatuses: statuses,
+    ),
+  );
+}
+
+/// 按层展示多层转发链（`我的评价//@A: ... //@B: ...`），支持点击进主页与单层复制。
+Future<void> showRepostChainSheet(BuildContext context, Status status) async {
+  final chain = parseRepostChain(status);
+  await showSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 520),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '转发链（共 ${chain.length} 层）',
+                style: AppTextStyle.title3.of(ctx).copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: ctx.colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: chain.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, index) {
+                    final entry = chain[index];
+                    return HoboCard(
+                      padding: const EdgeInsets.all(12),
+                      onPressed: () => copyText(
+                        context,
+                        '@${entry.author}：${entry.text}',
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${entry.isOriginal ? '原博' : (entry.isCurrent ? '当前' : '第 ${index + 1} 层')} · @${entry.author}',
+                            style: AppTextStyle.caption1.of(ctx).copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: entry.isOriginal
+                                  ? ctx.colorScheme.primary
+                                  : ctx.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            entry.text,
+                            style: AppTextStyle.body.of(ctx).copyWith(
+                              fontSize: 14,
+                              color: ctx.colorScheme.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 将一条微博直接通过私信分享给好友。
+Future<void> showShareStatusToDmSheet(
+  BuildContext context,
+  Status status,
+) async {
+  final repo = context.read<Repo>();
+  if (!repo.hasSession()) {
+    showHoboToast(context, '登录后可将微博转发给私信好友', level: BannerLevel.warning);
+    return;
+  }
+  final friends = repo.matchFollowedUsersLocally('', limit: 0);
+  final conversations = await repo.messages(1).catchError(
+    (_) => const <MessageItem>[],
+  );
+  if (!context.mounted) return;
+  final targets = <(String uid, String name, String avatar)>[
+    for (final c in conversations)
+      if (c.gid.isEmpty && (c.user?.id.isNotEmpty ?? false))
+        (c.user!.id, c.user!.name, c.user!.avatar),
+    for (final u in friends)
+      if (u.id.isNotEmpty) (u.id, u.name, u.avatar),
+  ];
+  if (targets.isEmpty) {
+    final uidInput = await showHoboInputDialog(
+      context,
+      title: '发给私信好友',
+      hint: '输入对方 UID',
+    );
+    if (uidInput == null || uidInput.trim().isEmpty || !context.mounted) return;
+    try {
+      await repo.shareStatusToDm(uidInput.trim(), status);
+      if (context.mounted) showHoboToast(context, '已通过私信发送');
+    } on Object catch (e) {
+      if (context.mounted) {
+        showHoboToast(context, '发送失败：$e', level: BannerLevel.error);
+      }
+    }
+    return;
+  }
+  final picked = await showHoboChoices<int>(
+    context,
+    title: '选择私信好友',
+    choices: [
+      for (var i = 0; i < targets.length; i++)
+        HoboChoice(
+          value: i,
+          label: targets[i].$2.isEmpty ? targets[i].$1 : targets[i].$2,
+          subtitle: 'UID ${targets[i].$1}',
+        ),
+    ],
+  );
+  if (picked == null || !context.mounted) return;
+  final target = targets[picked];
+  try {
+    await repo.shareStatusToDm(target.$1, status);
+    if (context.mounted) showHoboToast(context, '已转发给 ${target.$2}');
+  } on Object catch (e) {
+    if (context.mounted) {
+      showHoboToast(context, '发送失败：$e', level: BannerLevel.error);
+    }
+  }
 }
 
 void openEditHistory(BuildContext context, String mid) {
@@ -548,6 +732,54 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
       '生成长图',
       () => openLongImage(context, status),
     ),
+    (
+      '导出离线归档',
+      () => openArchiveStatus(context, status),
+    ),
+    (
+      '发给私信好友',
+      () => unawaited(showShareStatusToDmSheet(context, status)),
+    ),
+    (
+      '一键快转',
+      () => unawaited(() async {
+        try {
+          await repo.fastRepost(status.id, status.mid);
+          if (context.mounted) showHoboToast(context, '已快转');
+        } on Object catch (e) {
+          if (context.mounted) {
+            showHoboToast(context, '快转失败：$e', level: BannerLevel.error);
+          }
+        }
+      }()),
+    ),
+    if (status.retweeted != null || status.plainText.contains('//@'))
+      (
+        '按层查看转发链',
+        () => unawaited(showRepostChainSheet(context, status)),
+      ),
+    (
+      '翻译正文',
+      () => unawaited(() async {
+        try {
+          final translated = await Translator.translate(
+            status.plainText,
+            repo: repo,
+            settings: context.read(),
+          );
+          if (!context.mounted) return;
+          showHoboCopyDialog(context, translated);
+        } on Object catch (e) {
+          if (context.mounted) {
+            showHoboToast(
+              context,
+              '翻译失败：$e（可在设置配置翻译端点）',
+              level: BannerLevel.warning,
+            );
+          }
+        }
+      }()),
+    ),
     if (status.pics.length > 1)
       (
         '一键保存所有图片（${status.pics.length} 张）',
@@ -648,7 +880,108 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
           }
         },
       ),
-    if (own)
+    if (status.user != null && status.user!.id.isNotEmpty && !own)
+      (
+        () {
+          try {
+            return context.read<BlockList>().isUserNoRetweet(status.user!.id)
+                ? '恢复看 TA 的转发'
+                : '不看 TA 的转发';
+          } on Object {
+            return '不看 TA 的转发';
+          }
+        }(),
+        () {
+          try {
+            final nowHidden = context.read<BlockList>().toggleNoRetweetUser(
+              status.user!,
+            );
+            showHoboToast(
+              context,
+              nowHidden
+                  ? '已隐藏 @${status.user!.name} 的转发'
+                  : '已恢复显示其转发',
+            );
+          } on Object {
+            // 测试环境未提供 BlockList 时忽略。
+          }
+        },
+      ),
+    if (own) ...[
+      (
+        '编辑微博',
+        () => unawaited(
+          openCompose(
+            context,
+            initialText: status.plainText,
+            editStatusId: status.id,
+            editStatusMid: status.mid,
+          ),
+        ),
+      ),
+      (
+        status.isTop ? '取消置顶' : '置顶微博',
+        () => unawaited(() async {
+          try {
+            await repo.setStatusTop(status.id, top: !status.isTop);
+            if (context.mounted) {
+              showHoboToast(context, status.isTop ? '已取消置顶' : '已置顶');
+            }
+          } on Object catch (e) {
+            if (context.mounted) {
+              showHoboToast(context, e.toString(), level: BannerLevel.error);
+            }
+          }
+        }()),
+      ),
+      (
+        '修改可见范围',
+        () => unawaited(() async {
+          final picked = await showHoboChoices<int>(
+            context,
+            title: '修改可见范围',
+            choices: const [
+              HoboChoice(value: 0, label: '公开'),
+              HoboChoice(value: 6, label: '好友圈'),
+              HoboChoice(value: 10, label: '仅粉丝'),
+              HoboChoice(value: 1, label: '仅自己'),
+            ],
+          );
+          if (picked == null || !context.mounted) return;
+          try {
+            await repo.modifyStatusVisibility(status.id, picked);
+            if (context.mounted) showHoboToast(context, '已修改可见范围');
+          } on Object catch (e) {
+            if (context.mounted) {
+              showHoboToast(context, e.toString(), level: BannerLevel.error);
+            }
+          }
+        }()),
+      ),
+      (
+        '修改评论权限',
+        () => unawaited(() async {
+          final picked = await showHoboChoices<int>(
+            context,
+            title: '修改评论权限',
+            choices: const [
+              HoboChoice(value: 0, label: '所有人可评论'),
+              HoboChoice(value: 1, label: '仅我关注的人'),
+              HoboChoice(value: 2, label: '仅粉丝'),
+              HoboChoice(value: 3, label: '关闭评论'),
+            ],
+          );
+          if (picked == null || !context.mounted) return;
+          try {
+            await repo.setCommentPermission(status.id, picked);
+            if (context.mounted) showHoboToast(context, '已修改评论权限');
+          } on Object catch (e) {
+            if (context.mounted) {
+              showHoboToast(context, e.toString(), level: BannerLevel.error);
+            }
+          }
+        }()),
+      ),
       (
         '删除这条微博',
         () async {
@@ -670,6 +1003,7 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
           }
         },
       ),
+    ],
     if (store.isFavorite(status.id))
       ('移出本地收藏', () {
         store.removeFavorite(status.id);

@@ -11,6 +11,8 @@ import 'package:provider/provider.dart';
 import '../../data/composer_models.dart';
 import '../../data/repo.dart';
 import '../../data/store.dart';
+import '../../data/video_uploader.dart';
+import '../widgets/capsule.dart';
 import '../widgets/common.dart';
 import '../widgets/emoji_panel.dart';
 import '../widgets/glyphs.dart';
@@ -24,6 +26,8 @@ class ComposePage extends StatefulWidget {
     this.initialText = '',
     this.initialImages = const [],
     this.draftTime,
+    this.editStatusId,
+    this.editStatusMid,
   });
 
   final String initialText;
@@ -31,6 +35,12 @@ class ComposePage extends StatefulWidget {
 
   /// 来源草稿的时间戳标识：只有从草稿箱打开时非空，发布成功后按此精确删除原草稿。
   final int? draftTime;
+
+  /// 非空时进入「编辑已发布微博」模式。
+  final String? editStatusId;
+  final String? editStatusMid;
+
+  bool get isEditing => editStatusId != null && editStatusId!.isNotEmpty;
 
   @override
   State<ComposePage> createState() => _ComposePageState();
@@ -46,6 +56,15 @@ class _ComposePageState extends State<ComposePage>
   final List<Uint8List> _previews = [];
   final List<String> _loadedInitialPaths = [];
   WeiboVisibility _visibility = WeiboVisibility.public;
+  int _commentPermission = 0; // 0=所有人, 1=仅我关注, 2=仅粉丝, 3=关闭评论
+  String _poiName = '';
+  String _voteUrl = '';
+  DateTime? _scheduledAt;
+  XFile? _videoFile;
+  double _videoUploadProgress = 0;
+  String _videoUploadStage = '';
+  VideoUploadCancelToken? _videoCancelToken;
+  int _livePhotoCount = 0;
   bool _publishing = false;
   bool _originalImage = false;
   bool _showEmoji = false;
@@ -184,15 +203,206 @@ class _ComposePageState extends State<ComposePage>
       for (final file in picked) {
         if (_images.length >= 9) break;
         final bytes = await file.readAsBytes();
+        if (isMotionPhotoJpeg(bytes)) _livePhotoCount++;
         _images.add(file);
         _previews.add(bytes);
       }
+      _videoFile = null;
       if (mounted) setState(() {});
+      if (_livePhotoCount > 0 && mounted) {
+        showHoboToast(
+          context,
+          '检测到 $_livePhotoCount 张实况图（网页端当前可能按静图上传）',
+        );
+      }
     } on Object catch (e) {
       if (mounted) {
         showHoboToast(context, e.toString(), level: BannerLevel.error);
       }
     }
+  }
+
+  Future<void> _pickVideo() async {
+    try {
+      final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      setState(() {
+        _images.clear();
+        _previews.clear();
+        _livePhotoCount = 0;
+        _videoFile = picked;
+        _videoUploadProgress = 0;
+        _videoUploadStage = '';
+      });
+    } on Object catch (e) {
+      if (mounted) {
+        showHoboToast(context, '选择视频失败：$e', level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _pickPoi() async {
+    final query = await showHoboInputDialog(
+      context,
+      title: '添加位置（POI）',
+      hint: '输入地点名称搜索（留空清除）',
+      initial: _poiName,
+    );
+    if (query == null || !mounted) return;
+    final clean = query.trim();
+    if (clean.isEmpty) {
+      setState(() => _poiName = '');
+      return;
+    }
+    try {
+      final pois = await context.read<Repo>().searchPois(clean);
+      if (!mounted) return;
+      if (pois.isEmpty) {
+        setState(() => _poiName = clean);
+        return;
+      }
+      final picked = await showHoboChoices<int>(
+        context,
+        title: '选择地点',
+        choices: [
+          for (var i = 0; i < pois.length; i++)
+            HoboChoice(value: i, label: pois[i].name),
+        ],
+      );
+      if (picked != null && mounted) {
+        setState(() => _poiName = pois[picked].name);
+      }
+    } on Object {
+      if (mounted) setState(() => _poiName = clean);
+    }
+  }
+
+  Future<void> _pickCommentPermission() async {
+    final picked = await showHoboChoices<int>(
+      context,
+      title: '谁可以评论',
+      choices: [
+        HoboChoice(value: 0, label: '所有人', selected: _commentPermission == 0),
+        HoboChoice(value: 1, label: '仅我关注的人', selected: _commentPermission == 1),
+        HoboChoice(value: 2, label: '仅粉丝', selected: _commentPermission == 2),
+        HoboChoice(value: 3, label: '关闭评论', selected: _commentPermission == 3),
+      ],
+    );
+    if (picked != null && mounted) {
+      setState(() => _commentPermission = picked);
+    }
+  }
+
+  Future<void> _openVoteCreator() async {
+    final titleCtrl = TextEditingController();
+    final opt1Ctrl = TextEditingController();
+    final opt2Ctrl = TextEditingController();
+    final opt3Ctrl = TextEditingController();
+    var multi = false;
+    final created = await showFloatingDialog<bool>(
+      context: context,
+      child: StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: '发起投票',
+          showRim: false,
+          hasFields: true,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('创建并挂载'),
+            ),
+          ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 260, maxWidth: 340),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(hintText: '投票标题'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: opt1Ctrl,
+                  decoration: const InputDecoration(hintText: '选项 1（必填）'),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: opt2Ctrl,
+                  decoration: const InputDecoration(hintText: '选项 2（必填）'),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: opt3Ctrl,
+                  decoration: const InputDecoration(hintText: '选项 3（可选）'),
+                ),
+                const SizedBox(height: 8),
+                HoboCapsule<bool>(
+                  value: multi,
+                  onChanged: (v) => setDlg(() => multi = v),
+                  segments: const [(false, '单选'), (true, '多选')],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (created == true && mounted) {
+      final opts = [opt1Ctrl.text, opt2Ctrl.text, opt3Ctrl.text]
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (titleCtrl.text.trim().isEmpty || opts.length < 2) {
+        showHoboToast(context, '请填写标题和至少 2 个选项', level: BannerLevel.warning);
+      } else {
+        try {
+          final url = await context.read<Repo>().createVote(
+            title: titleCtrl.text,
+            options: opts,
+            multiSelect: multi,
+            duration: const Duration(days: 7),
+          );
+          if (mounted) {
+            setState(() => _voteUrl = url);
+            showHoboToast(context, '投票已挂载');
+          }
+        } on Object catch (e) {
+          if (mounted) {
+            showHoboToast(context, '创建投票失败：$e', level: BannerLevel.error);
+          }
+        }
+      }
+    }
+    titleCtrl.dispose();
+    opt1Ctrl.dispose();
+    opt2Ctrl.dispose();
+    opt3Ctrl.dispose();
+  }
+
+  Future<void> _pickScheduleTime() async {
+    final hours = await showHoboChoices<int>(
+      context,
+      title: '定时发博（14 天内）',
+      choices: const [
+        HoboChoice(value: 0, label: '立即发布（取消定时）'),
+        HoboChoice(value: 1, label: '1 小时后'),
+        HoboChoice(value: 3, label: '3 小时后'),
+        HoboChoice(value: 12, label: '12 小时后'),
+        HoboChoice(value: 24, label: '1 天后'),
+        HoboChoice(value: 72, label: '3 天后'),
+      ],
+    );
+    if (hours == null || !mounted) return;
+    setState(() {
+      _scheduledAt = hours == 0
+          ? null
+          : DateTime.now().add(Duration(hours: hours));
+    });
   }
 
   void _moveImage(int index, int delta) {
@@ -207,8 +417,14 @@ class _ComposePageState extends State<ComposePage>
   }
 
   Future<void> _publish() async {
-    final text = _text.text.trim();
-    if (text.isEmpty && _images.isEmpty) {
+    final rawText = _text.text.trim();
+    final parts = <String>[
+      if (rawText.isNotEmpty) rawText,
+      if (_poiName.isNotEmpty && !rawText.contains(_poiName)) '[$_poiName]',
+      if (_voteUrl.isNotEmpty && !rawText.contains(_voteUrl)) _voteUrl,
+    ];
+    final text = parts.join(' ').trim();
+    if (text.isEmpty && _images.isEmpty && _videoFile == null) {
       showHoboToast(context, '写点什么再发吧');
       return;
     }
@@ -234,17 +450,49 @@ class _ComposePageState extends State<ComposePage>
           ),
         );
       }
-      await repo.publish(
-        text,
-        picIds,
-        visible: _visibility.code,
-      );
+      if (_videoFile != null) {
+        final token = VideoUploadCancelToken();
+        _videoCancelToken = token;
+        final mediaId = await VideoUploader.uploadVideo(
+          repo,
+          File(_videoFile!.path),
+          cancelToken: token,
+          onProgress: (p, stage) {
+            if (!mounted) return;
+            setState(() {
+              _videoUploadProgress = p;
+              _videoUploadStage = stage;
+            });
+          },
+        );
+        if (mediaId.isNotEmpty) picIds.add(mediaId);
+      }
+      if (widget.isEditing) {
+        await repo.editStatus(
+          widget.editStatusId!,
+          widget.editStatusMid ?? widget.editStatusId!,
+          text,
+          picIds: picIds,
+          visible: _visibility.code,
+        );
+      } else {
+        await repo.publish(
+          text,
+          picIds,
+          visible: _visibility.code,
+        );
+      }
       if (!mounted) return;
       if (widget.draftTime != null) {
         context.read<Store>().removeDraft(widget.draftTime!);
       }
       Navigator.of(context).pop(true);
-      showHoboToast(context, '已发布');
+      showHoboToast(
+        context,
+        widget.isEditing
+            ? '已保存修改'
+            : (_scheduledAt != null ? '已提交（定时设置提示见发布说明）' : '已发布'),
+      );
     } on Object catch (e) {
       if (!mounted) return;
       showHoboToast(context, e.toString(), level: BannerLevel.error);
@@ -328,9 +576,10 @@ class _ComposePageState extends State<ComposePage>
         if (mounted) Navigator.of(context).pop();
       },
       child: HoboPage(
-        title: '发微博',
+        title: widget.isEditing ? '编辑微博' : '发微博',
         leading: HoboBackButton(
           onPressed: () async {
+            _videoCancelToken?.cancel();
             await _onBack();
             if (mounted) Navigator.of(context).pop();
           },
@@ -375,6 +624,80 @@ class _ComposePageState extends State<ComposePage>
                             color: scheme.onSurface,
                           ),
                         ),
+                        if (_videoFile != null) ...[
+                          const SizedBox(height: 10),
+                          HoboCard(
+                            padding: const EdgeInsets.all(10),
+                            child: Row(
+                              children: [
+                                GlyphIcon(
+                                  HoboGlyphs.play,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _videoUploadStage.isNotEmpty
+                                        ? '$_videoUploadStage ${(_videoUploadProgress * 100).round()}%'
+                                        : '已选视频：${_videoFile!.name}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTextStyle.caption1.of(context),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: () {
+                                    _videoCancelToken?.cancel();
+                                    setState(() => _videoFile = null);
+                                  },
+                                  icon: const GlyphIcon(Glyphs.close, size: 16),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (_poiName.isNotEmpty ||
+                            _voteUrl.isNotEmpty ||
+                            _scheduledAt != null ||
+                            _commentPermission != 0) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              if (_poiName.isNotEmpty)
+                                HoboRemovableChip(
+                                  label: '位置：$_poiName',
+                                  onPressed: () => unawaited(_pickPoi()),
+                                  onDeleted: () => setState(() => _poiName = ''),
+                                ),
+                              if (_voteUrl.isNotEmpty)
+                                HoboRemovableChip(
+                                  label: '已挂载投票',
+                                  onDeleted: () => setState(() => _voteUrl = ''),
+                                ),
+                              if (_scheduledAt != null)
+                                HoboRemovableChip(
+                                  label:
+                                      '定时：${_scheduledAt!.month}/${_scheduledAt!.day} ${_scheduledAt!.hour.toString().padLeft(2, '0')}:${_scheduledAt!.minute.toString().padLeft(2, '0')}',
+                                  onDeleted: () =>
+                                      setState(() => _scheduledAt = null),
+                                ),
+                              if (_commentPermission != 0)
+                                HoboRemovableChip(
+                                  label: const [
+                                    '所有人',
+                                    '仅关注可评',
+                                    '仅粉丝可评',
+                                    '关闭评论',
+                                  ][_commentPermission],
+                                  onDeleted: () =>
+                                      setState(() => _commentPermission = 0),
+                                ),
+                            ],
+                          ),
+                        ],
                         if (_previews.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           _ImageGrid(
@@ -517,33 +840,67 @@ class _ComposePageState extends State<ComposePage>
               ),
               child: Row(
                 children: [
-                  IconButton(
-                    onPressed: _pickImages,
-                    tooltip: '添加图片',
-                    icon: const GlyphIcon(HoboGlyphs.image, size: 22),
-                  ),
-                  IconButton(
-                    onPressed: () => _setEmoji(!_showEmoji),
-                    tooltip: '表情',
-                    icon: GlyphIcon(
-                      HoboGlyphs.emoji,
-                      size: 22,
-                      color: _showEmoji
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          IconButton(
+                            onPressed: _pickImages,
+                            tooltip: '添加图片',
+                            icon: const GlyphIcon(HoboGlyphs.image, size: 22),
+                          ),
+                          IconButton(
+                            onPressed: () => unawaited(_pickVideo()),
+                            tooltip: '添加视频（分片上传）',
+                            icon: const GlyphIcon(HoboGlyphs.play, size: 20),
+                          ),
+                          IconButton(
+                            onPressed: () => unawaited(_pickPoi()),
+                            tooltip: '添加位置',
+                            icon: const GlyphIcon(HoboGlyphs.explore, size: 20),
+                          ),
+                          IconButton(
+                            onPressed: () => unawaited(_openVoteCreator()),
+                            tooltip: '发起投票',
+                            icon: const GlyphIcon(HoboGlyphs.vote, size: 20),
+                          ),
+                          IconButton(
+                            onPressed: () => unawaited(_pickScheduleTime()),
+                            tooltip: '定时发博',
+                            icon: const GlyphIcon(HoboGlyphs.clock, size: 20),
+                          ),
+                          IconButton(
+                            onPressed: () => unawaited(_pickCommentPermission()),
+                            tooltip: '评论权限',
+                            icon: const GlyphIcon(HoboGlyphs.lock, size: 19),
+                          ),
+                          IconButton(
+                            onPressed: () => _setEmoji(!_showEmoji),
+                            tooltip: '表情',
+                            icon: GlyphIcon(
+                              HoboGlyphs.emoji,
+                              size: 22,
+                              color: _showEmoji
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: _pickMention,
+                            tooltip: '提及用户',
+                            icon: const GlyphIcon(HoboGlyphs.at, size: 21),
+                          ),
+                          IconButton(
+                            onPressed: _pickTopic,
+                            tooltip: '插入话题',
+                            icon: const GlyphIcon(HoboGlyphs.hash, size: 21),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  IconButton(
-                    onPressed: _pickMention,
-                    tooltip: '提及用户',
-                    icon: const GlyphIcon(HoboGlyphs.at, size: 21),
-                  ),
-                  IconButton(
-                    onPressed: _pickTopic,
-                    tooltip: '插入话题',
-                    icon: const GlyphIcon(HoboGlyphs.hash, size: 21),
-                  ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   Text(
                     _originalImage ? '原图上传' : '高清压缩',
                     style: AppTextStyle.caption2.of(context).copyWith(

@@ -15,6 +15,7 @@ class ProfileAbout extends StatelessWidget {
     required this.user,
     required this.isSelf,
     required this.onOpenRelations,
+    this.onCommonFollows,
     required this.onCopyLink,
     required this.onOpenWeb,
     required this.onRefresh,
@@ -23,6 +24,7 @@ class ProfileAbout extends StatelessWidget {
   final User user;
   final bool isSelf;
   final ValueChanged<RelationKind> onOpenRelations;
+  final VoidCallback? onCommonFollows;
   final VoidCallback onCopyLink;
   final VoidCallback onOpenWeb;
   final VoidCallback onRefresh;
@@ -135,6 +137,13 @@ class ProfileAbout extends StatelessWidget {
               onPressed: () => onOpenRelations(RelationKind.followers),
               trailing: _Count(value: user.followers),
             ),
+            if (!isSelf && onCommonFollows != null)
+              HoboRow(
+                title: '共同关注',
+                subtitle: '查看你们同时关注的人',
+                showChevron: true,
+                onPressed: onCommonFollows,
+              ),
             if (user.membership != Membership.none)
               HoboRow(
                 title: '会员',

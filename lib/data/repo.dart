@@ -152,6 +152,186 @@ enum SearchSort {
   final int type;
 }
 
+/// 发现页推荐博文频道（对应 `m.weibo.cn` `102803` 热门容器分类）。
+enum DiscoverChannel {
+  hot('热门', '102803'),
+  entertainment('文娱', '102803_ctg1_4388_-_ctg1_4388'),
+  society('社会', '102803_ctg1_4188_-_ctg1_4188'),
+  tech('科技', '102803_ctg1_2088_-_ctg1_2088'),
+  sports('体育', '102803_ctg1_1388_-_ctg1_1388'),
+  gaming('游戏', '102803_ctg1_4888_-_ctg1_4888'),
+  lifestyle('生活', '102803_ctg1_3188_-_ctg1_3188');
+
+  const DiscoverChannel(this.label, this.containerId);
+
+  final String label;
+  final String containerId;
+}
+
+enum SearchTimeRange {
+  any('不限'),
+  day('24 小时'),
+  week('7 天'),
+  month('30 天'),
+  custom('自定义');
+
+  const SearchTimeRange(this.label);
+
+  final String label;
+}
+
+enum SearchMediaType {
+  all('全部'),
+  original('仅原创'),
+  image('含图片'),
+  video('含视频');
+
+  const SearchMediaType(this.label);
+
+  final String label;
+}
+
+enum SearchUserScope {
+  all('全部用户'),
+  verified('认证用户'),
+  following('我关注的');
+
+  const SearchUserScope(this.label);
+
+  final String label;
+}
+
+/// 高级搜索筛选条件（时间区间 + 内容类型 + 用户范围）。
+@immutable
+class SearchFilter {
+  const SearchFilter({
+    this.timeRange = SearchTimeRange.any,
+    this.startDate,
+    this.endDate,
+    this.mediaType = SearchMediaType.all,
+    this.userScope = SearchUserScope.all,
+  });
+
+  static const empty = SearchFilter();
+
+  final SearchTimeRange timeRange;
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final SearchMediaType mediaType;
+  final SearchUserScope userScope;
+
+  int get activeCount =>
+      (timeRange != SearchTimeRange.any ? 1 : 0) +
+      (mediaType != SearchMediaType.all ? 1 : 0) +
+      (userScope != SearchUserScope.all ? 1 : 0);
+
+  bool get isEmpty => activeCount == 0;
+
+  SearchFilter copyWith({
+    SearchTimeRange? timeRange,
+    DateTime? startDate,
+    DateTime? endDate,
+    bool clearDates = false,
+    SearchMediaType? mediaType,
+    SearchUserScope? userScope,
+  }) => SearchFilter(
+    timeRange: timeRange ?? this.timeRange,
+    startDate: clearDates ? null : (startDate ?? this.startDate),
+    endDate: clearDates ? null : (endDate ?? this.endDate),
+    mediaType: mediaType ?? this.mediaType,
+    userScope: userScope ?? this.userScope,
+  );
+
+  /// 转为微博搜索接口参数（`timescope` / `hasori` / `haspic` / `hasvideo` / `vip` / `scope`）。
+  Map<String, String> toQueryParams({DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final out = <String, String>{};
+    String fmt(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}-${d.hour.toString().padLeft(2, '0')}';
+
+    final range = effectiveDateBounds(now: ref);
+    if (range.$1 != null || range.$2 != null) {
+      final start = range.$1 != null ? fmt(range.$1!) : '';
+      final end = range.$2 != null ? fmt(range.$2!) : '';
+      out['timescope'] = 'custom:$start:$end';
+    }
+    switch (mediaType) {
+      case SearchMediaType.all:
+        break;
+      case SearchMediaType.original:
+        out['hasori'] = '1';
+      case SearchMediaType.image:
+        out['haspic'] = '1';
+      case SearchMediaType.video:
+        out['hasvideo'] = '1';
+    }
+    switch (userScope) {
+      case SearchUserScope.all:
+        break;
+      case SearchUserScope.verified:
+        out['vip'] = '1';
+      case SearchUserScope.following:
+        out['scope'] = 'ori';
+        out['atten'] = '1';
+    }
+    return out;
+  }
+
+  (DateTime?, DateTime?) effectiveDateBounds({DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    return switch (timeRange) {
+      SearchTimeRange.any => (null, null),
+      SearchTimeRange.day => (ref.subtract(const Duration(hours: 24)), ref),
+      SearchTimeRange.week => (ref.subtract(const Duration(days: 7)), ref),
+      SearchTimeRange.month => (ref.subtract(const Duration(days: 30)), ref),
+      SearchTimeRange.custom => (
+        startDate,
+        endDate == null
+            ? null
+            : DateTime(endDate!.year, endDate!.month, endDate!.day, 23, 59, 59),
+      ),
+    };
+  }
+
+  /// 客户端兜底匹配：部分 `m.weibo.cn` 搜索页对部分筛选项不严格生效时保持语义一致。
+  bool matches(Status status, {DateTime? now}) {
+    if (isEmpty) return true;
+    switch (mediaType) {
+      case SearchMediaType.all:
+        break;
+      case SearchMediaType.original:
+        if (status.retweeted != null) return false;
+      case SearchMediaType.image:
+        if (status.pics.isEmpty && (status.retweeted?.pics.isEmpty ?? true)) {
+          return false;
+        }
+      case SearchMediaType.video:
+        if (status.videos.isEmpty &&
+            (status.retweeted?.videos.isEmpty ?? true)) {
+          return false;
+        }
+    }
+    switch (userScope) {
+      case SearchUserScope.all:
+        break;
+      case SearchUserScope.verified:
+        if (status.user?.verified != true) return false;
+      case SearchUserScope.following:
+        if (status.user?.following != true) return false;
+    }
+    if (timeRange != SearchTimeRange.any) {
+      final millis = int.tryParse(status.createdAt);
+      if (millis != null && millis > 0) {
+        final created = DateTime.fromMillisecondsSinceEpoch(millis);
+        final (start, end) = effectiveDateBounds(now: now);
+        if (start != null && created.isBefore(start)) return false;
+        if (end != null && created.isAfter(end)) return false;
+      }
+    }
+    return true;
+  }
+}
+
 /// 话题详情页顶部分类标签，对应搜索频道 `100103type=X`。
 enum TopicChannel {
   comprehensive('综合', 1),
@@ -1886,17 +2066,48 @@ class Repo extends ChangeNotifier {
     }
   }
 
+  /// 发现页推荐博文流（官方版 Discover 热门 / 频道推荐）。
+  Future<FeedPage> discoverFeed(
+    DiscoverChannel channel, {
+    String? sinceId,
+    bool force = false,
+  }) => container(
+    channel.containerId,
+    sinceId: sinceId,
+    force: force,
+  );
+
   Future<FeedPage> search(
     String query, {
     int page = 1,
     bool force = true,
     SearchSort sort = SearchSort.comprehensive,
-  }) {
-    final cid = '100103type=${sort.type}&q=$query';
-    return container(
+    SearchFilter filter = SearchFilter.empty,
+  }) async {
+    final filterParams = filter.toQueryParams();
+    final cidParts = <String>[
+      '100103type=${sort.type}',
+      'q=$query',
+      if (filter.userScope == SearchUserScope.following) 't=1',
+    ];
+    final cid = cidParts.join('&');
+    final res = await container(
       cid,
-      extra: page > 1 ? {'page': '$page'} : const {},
+      extra: {
+        if (page > 1) 'page': '$page',
+        ...filterParams,
+      },
       force: force,
+    );
+    if (filter.isEmpty) return res;
+    final filtered = [
+      for (final s in res.items)
+        if (filter.matches(s)) s,
+    ];
+    return FeedPage(
+      filtered,
+      res.sinceId,
+      hasMore: res.hasMore ?? res.items.isNotEmpty,
     );
   }
 
@@ -4102,6 +4313,512 @@ class Repo extends ChangeNotifier {
     }
     final next = data.str('since_id');
     return AlbumPage(photos, next.isEmpty || next == sinceId ? null : next);
+  }
+
+  /// 共同关注列表：先试桌面端 `friendsInCommon`，回退移动端容器。
+  Future<List<User>> commonFollows(
+    String uid, {
+    int page = 1,
+    bool force = false,
+  }) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) return const [];
+    final current = math.max(1, page);
+    if (hasSession()) {
+      try {
+        final root = await Api.getDesktop(
+          Api.url('https://weibo.com/ajax/friendships/friendsInCommon', {
+            'uid': cleanUid,
+            'page': '$current',
+          }),
+          _desktopCookieOrFallback(),
+          xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+          referer: 'https://weibo.com/u/$cleanUid',
+        );
+        final list =
+            root.obj('data')?.arr('users') ??
+            root.arr('users') ??
+            root.arr('data');
+        if (list != null) {
+          return [
+            for (final raw in list)
+              if (User.from(jObj(raw)) != null) User.from(jObj(raw))!,
+          ];
+        }
+      } on Object {
+        // 回退移动端容器。
+      }
+    }
+    final root = await _get(
+      Api.url('https://m.weibo.cn/api/container/getIndex', {
+        'containerid': '231051_-_common_-_$cleanUid',
+        'page': '$current',
+      }),
+      cookie(),
+      force: force,
+    );
+    return parseRelationUsers(root);
+  }
+
+  /// 「赞过的微博」列表：优先走网页版 `ajax/statuses/likelist`，隐私受限时返回空页。
+  Future<FeedPage> userLikes(
+    String uid, {
+    int page = 1,
+    bool force = false,
+  }) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) return const FeedPage([], null, hasMore: false);
+    final current = math.max(1, page);
+    if (hasSession()) {
+      try {
+        final root = await Api.getDesktop(
+          Api.url('https://weibo.com/ajax/statuses/likelist', {
+            'uid': cleanUid,
+            'page': '$current',
+          }),
+          _desktopCookieOrFallback(),
+          xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+          referer: 'https://weibo.com/u/$cleanUid?tabtype=like',
+        );
+        if (root.intOf('ok', 1) == 1) {
+          final arr =
+              root.obj('data')?.arr('list') ??
+              root.obj('data')?.arr('statuses');
+          final items = statusesOf(arr);
+          return FeedPage(
+            items,
+            items.isNotEmpty ? '${current + 1}' : null,
+            hasMore: items.length >= 10,
+          );
+        }
+      } on Object {
+        // 回退移动端容器。
+      }
+    }
+    final res = await container(
+      '231002${cleanUid}_-_LIKEMBLOG',
+      extra: current > 1 ? {'page': '$current'} : const {},
+      force: force,
+    );
+    return FeedPage(
+      res.items,
+      res.items.isNotEmpty ? '${current + 1}' : null,
+      hasMore: res.items.isNotEmpty && res.hasMore != false,
+    );
+  }
+
+  /// 微博线上黑名单用户列表（与 [setUserBlock] 配套）。
+  Future<List<User>> onlineBlockList({
+    int page = 1,
+    bool force = false,
+  }) async {
+    _loginCookie();
+    final current = math.max(1, page);
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.getDesktop(
+      Api.url('https://weibo.com/ajax/setting/getFilteredUsers', {
+        'page': '$current',
+        'count': '20',
+      }),
+      _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/set/shield',
+    );
+    final data = root.obj('data');
+    final arr =
+        data?.arr('users') ??
+        data?.arr('list') ??
+        data?.arr('card_group') ??
+        root.arr('users') ??
+        root.arr('data');
+    if (arr != null) {
+      final out = <User>[];
+      for (final raw in arr) {
+        final obj = jObj(raw);
+        final nested = obj?.obj('user') ?? obj;
+        final user = User.from(nested);
+        if (user != null) out.add(user);
+      }
+      return out;
+    }
+    if (root.intOf('ok', 1) != 1) {
+      throw ApiException(root.str('msg', '获取黑名单失败'));
+    }
+    return const [];
+  }
+
+  /// 一键快转（`repost_type=2` / 空转发语快速转发）。
+  Future<bool> fastRepost(String id, String mid) async {
+    _loginCookie();
+    try {
+      await _warmDesktopXsrf(_desktopCookie());
+      final root = await Api.postDesktopJson(
+        'https://weibo.com/ajax/statuses/normal_repost',
+        jsonEncode({
+          'id': mid.isEmpty ? id : mid,
+          'comment': '转发微博',
+          'pic_id': '',
+          'is_repost': 1,
+          'comment_ori': 0,
+          'is_comment': 0,
+          'visible': 0,
+        }),
+        cookie: _desktopCookie(),
+        xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+        referer: 'https://weibo.com/',
+      );
+      if (root.intOf('ok', 0) == 1) {
+        Api.cache?.clear();
+        return true;
+      }
+    } on Object {
+      // 回退移动端快转参数。
+    }
+    return repost(id, mid, '转发微博');
+  }
+
+  /// 网页端二维码扫码登录：申请二维码与 qrid。
+  Future<({String qrid, String imageUrl})> qrLoginInit() async {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final root = await Api.getDesktop(
+      Api.url('https://passport.weibo.com/sso/v2/qrcode/image', {
+        'entry': 'miniblog',
+        'size': '180',
+        '_t': '$ts',
+      }),
+      null,
+      referer: 'https://weibo.com/',
+    );
+    final data = root.obj('data') ?? root;
+    final qrid = data.str('qrid').trim();
+    var imageUrl = normalizeMediaUrl(data.str('image').trim());
+    if (qrid.isEmpty) {
+      throw ApiException(root.str('msg', '获取登录二维码失败'));
+    }
+    if (imageUrl.isEmpty) {
+      imageUrl = 'https://passport.weibo.com/sso/v2/qrcode/image?qrid=$qrid';
+    }
+    return (qrid: qrid, imageUrl: imageUrl);
+  }
+
+  /// 网页端二维码扫码登录：轮询状态。
+  ///
+  /// 返回 `status`: `waiting` / `scanned` / `confirmed` / `expired` / `error`。
+  Future<({String status, String message, String alt})> qrLoginCheck(
+    String qrid,
+  ) async {
+    final clean = qrid.trim();
+    if (clean.isEmpty) {
+      return (status: 'expired', message: '二维码已失效', alt: '');
+    }
+    final root = await Api.getDesktop(
+      Api.url('https://passport.weibo.com/sso/v2/qrcode/check', {
+        'entry': 'miniblog',
+        'qrid': clean,
+        '_t': '${DateTime.now().millisecondsSinceEpoch}',
+      }),
+      null,
+      referer: 'https://weibo.com/',
+    );
+    final retcode = root.intOf('retcode', -1);
+    final msg = root.str('msg');
+    final data = root.obj('data');
+    if (retcode == 20000000) {
+      return (
+        status: 'confirmed',
+        message: '登录成功',
+        alt: data?.str('alt') ?? '',
+      );
+    }
+    if (retcode == 50114001) {
+      return (status: 'waiting', message: '等待扫码', alt: '');
+    }
+    if (retcode == 50114002) {
+      return (status: 'scanned', message: '已扫码，请在手机上确认', alt: '');
+    }
+    if (retcode == 50114003) {
+      return (status: 'expired', message: '二维码已过期，请刷新', alt: '');
+    }
+    return (
+      status: 'error',
+      message: msg.isEmpty ? '扫码状态查询失败（$retcode）' : msg,
+      alt: '',
+    );
+  }
+
+  /// 用扫码确认后拿到的 `alt` 票据兑换完整微博 Cookie 并登录。
+  Future<Account?> qrLoginComplete(String alt) async {
+    final clean = alt.trim();
+    if (clean.isEmpty) throw ApiException('缺少扫码登录票据');
+    final uri = Api.url('https://passport.weibo.com/sso/v2/login', {
+      'entry': 'miniblog',
+      'returntype': 'TEXT',
+      'crossdomain': '1',
+      'cdult': '3',
+      'domain': 'sina.com.cn',
+      'alt': clean,
+      'savestate': '30',
+    });
+    final collected = <String, String>{};
+    final prevSink = Api.cookieSink;
+    Api.cookieSink = (url, setCookies) {
+      prevSink?.call(url, setCookies);
+      for (final line in setCookies) {
+        final pair = line.split(';').first.trim();
+        final eq = pair.indexOf('=');
+        if (eq > 0) {
+          collected[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim();
+        }
+      }
+    };
+    try {
+      await Api.getDesktop(uri, null, referer: 'https://weibo.com/');
+    } finally {
+      Api.cookieSink = prevSink;
+    }
+    final cookieHeader = collected.entries
+        .where((e) => e.value.isNotEmpty)
+        .map((e) => '${e.key}=${e.value}')
+        .join('; ');
+    if (!cookieHeader.contains('SUB=')) {
+      throw ApiException('扫码票据兑换 Cookie 失败，请重试或使用网页登录');
+    }
+    return loginWithCookie(cookieHeader);
+  }
+
+  /// 尝试调用微博网页端自带翻译接口（若不可用则抛出异常交由翻译器降级）。
+  Future<String> translateWithWeibo(
+    String text, {
+    String targetLang = 'zh-CN',
+  }) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return '';
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.postDesktopJson(
+      'https://weibo.com/ajax/statuses/translate',
+      jsonEncode({'text': clean, 'target': targetLang}),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    final translated = firstNonEmpty([
+      root.obj('data')?.str('translated_text') ?? '',
+      root.obj('data')?.str('text') ?? '',
+      root.str('translated_text'),
+    ]).trim();
+    if (translated.isNotEmpty) return translated;
+    throw ApiException(root.str('msg', '微博翻译接口不可用'));
+  }
+
+  /// 发博地理位置 POI 搜索。
+  Future<List<NearbyPlace>> searchPois(
+    String query, {
+    double lat = 39.9042,
+    double lon = 116.4074,
+  }) async {
+    final root = await _get(
+      Api.url('https://m.weibo.cn/api/container/getIndex', {
+        'containerid': '2306860024_____8008631000000000000',
+        'q': query.trim(),
+        'lat': '$lat',
+        'lon': '$lon',
+        'needlocation': '1',
+      }),
+      cookie(),
+      force: true,
+    );
+    return parseNearbyPlaces(root);
+  }
+
+  /// 设置自己某条微博的评论权限（`0=所有人`、`1=仅我关注`、`2=仅粉丝`、`3=关闭评论`）。
+  Future<bool> setCommentPermission(String id, int permissionCode) async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.postDesktopJson(
+      'https://weibo.com/ajax/statuses/modifyCommentManage',
+      jsonEncode({
+        'id': id,
+        'comment_manage_info': {'approval_comment_type': permissionCode},
+      }),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    if (root.intOf('ok', 0) == 1) return true;
+    throw ApiException(root.str('msg', '修改评论权限失败'));
+  }
+
+  /// 修改自己某条微博的可见范围（0=公开，1=仅自己，6=好友圈，10=粉丝）。
+  Future<bool> modifyStatusVisibility(String id, int visibleCode) async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.postDesktopJson(
+      'https://weibo.com/ajax/statuses/modifyVisible',
+      jsonEncode({'ids': id, 'visible': visibleCode}),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    if (root.intOf('ok', 0) == 1) {
+      Api.cache?.clear();
+      return true;
+    }
+    throw ApiException(root.str('msg', '修改可见范围失败'));
+  }
+
+  /// 置顶 / 取消置顶自己的某条微博。
+  Future<bool> setStatusTop(String id, {required bool top}) async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final url = top
+        ? 'https://weibo.com/ajax/statuses/setTop'
+        : 'https://weibo.com/ajax/statuses/cancelTop';
+    final root = await Api.postDesktopJson(
+      url,
+      jsonEncode({'id': id}),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    if (root.intOf('ok', 0) == 1) {
+      Api.cache?.clear();
+      return true;
+    }
+    throw ApiException(root.str('msg', top ? '置顶失败' : '取消置顶失败'));
+  }
+
+  /// 编辑已发布的微博（受官方会员/时间窗限制）。
+  Future<bool> editStatus(
+    String id,
+    String mid,
+    String text, {
+    List<String> picIds = const [],
+    int visible = 0,
+  }) async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.postDesktopJson(
+      'https://weibo.com/ajax/statuses/edit',
+      jsonEncode({
+        'id': id,
+        'mid': mid.isEmpty ? id : mid,
+        'content': text,
+        'pic_id': picIds.join(','),
+        'visible': visible,
+      }),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    if (root.intOf('ok', 0) == 1) {
+      Api.cache?.clear();
+      return true;
+    }
+    throw ApiException(root.str('msg', '编辑微博失败'));
+  }
+
+  /// 发起投票并挂载返回对象 ID / 链接。
+  Future<String> createVote({
+    required String title,
+    required List<String> options,
+    required bool multiSelect,
+    required Duration duration,
+  }) async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final endTime = DateTime.now().add(duration).millisecondsSinceEpoch ~/ 1000;
+    final root = await Api.postDesktopJson(
+      'https://weibo.com/ajax/vote/create',
+      jsonEncode({
+        'title': title.trim(),
+        'type': multiSelect ? 1 : 0,
+        'options': [for (final opt in options) {'title': opt.trim()}],
+        'end_time': endTime,
+      }),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    final url = firstNonEmpty([
+      root.obj('data')?.str('url') ?? '',
+      root.obj('data')?.str('page_url') ?? '',
+      root.str('url'),
+    ]);
+    if (url.isNotEmpty) return url;
+    final voteId = firstNonEmpty([
+      root.obj('data')?.str('id') ?? '',
+      root.str('id'),
+    ]);
+    if (voteId.isNotEmpty) return 'https://vote.weibo.com/h5/index/index?vote_id=$voteId';
+    throw ApiException(root.str('msg', '发起投票失败'));
+  }
+
+  /// 查询定时待发微博列表。
+  Future<List<Map<String, dynamic>>> scheduledStatuses() async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.getDesktop(
+      'https://weibo.com/ajax/statuses/schedule/list',
+      _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    final arr = root.obj('data')?.arr('list') ?? root.arr('list') ?? const [];
+    return [for (final e in arr) if (jObj(e) != null) jObj(e)!];
+  }
+
+  /// 取消一条定时待发微博。
+  Future<bool> cancelScheduledStatus(String id) async {
+    _loginCookie();
+    await _warmDesktopXsrf(_desktopCookie());
+    final root = await Api.postDesktopJson(
+      'https://weibo.com/ajax/statuses/schedule/cancel',
+      jsonEncode({'id': id}),
+      cookie: _desktopCookie(),
+      xsrfToken: _desktopXsrf().isEmpty ? null : _desktopXsrf(),
+      referer: 'https://weibo.com/',
+    );
+    if (root.intOf('ok', 0) == 1) return true;
+    throw ApiException(root.str('msg', '取消定时微博失败'));
+  }
+
+  /// 撤回一条私信（仅自己 2 分钟内发出的消息）。
+  Future<bool> recallDirectMessage(String msgId, {String gid = ''}) async {
+    _loginCookie();
+    final form = <String, String>{
+      'id': msgId,
+      if (gid.isNotEmpty) 'gid': gid,
+    };
+    return _postOk('https://m.weibo.cn/api/chat/recall', form);
+  }
+
+  /// 删除单条私信记录。
+  Future<bool> deleteDirectMessage(String msgId, {String gid = ''}) async {
+    _loginCookie();
+    final form = <String, String>{
+      'id': msgId,
+      if (gid.isNotEmpty) 'gid': gid,
+    };
+    return _postOk('https://m.weibo.cn/api/chat/delete', form);
+  }
+
+  /// 将一条微博直接作为私信发送给好友。
+  Future<bool> shareStatusToDm(
+    String uid,
+    Status status, {
+    String note = '',
+  }) async {
+    _loginCookie();
+    final link = 'https://m.weibo.cn/detail/${status.id}';
+    final snippet = status.plainText.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final trimmed = snippet.length > 60 ? '${snippet.substring(0, 60)}…' : snippet;
+    final body = [
+      if (note.trim().isNotEmpty) note.trim(),
+      '【${status.user?.name ?? '微博'}】$trimmed',
+      link,
+    ].join('\n');
+    final sent = await sendChat(uid, body);
+    return sent != null;
   }
 
   /// 关注 / 粉丝列表：自己的走 `selffollowed` / `selffans`，别人的走 `231051`。

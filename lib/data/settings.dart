@@ -411,6 +411,10 @@ class Settings extends ChangeNotifier {
   double _dockRefractionAmount = defaultDockRefractionAmount;
   ColorStyle _colorStyle = ColorStyle.soft;
   ColorStyle _m3ColorStyle = ColorStyle.expressive;
+  M3GlassMode _m3GlassMode = M3GlassMode.subtle;
+  double _m3GlassOpacity = M3GlassConfig.defaultOpacity;
+  double _m3GlassBlur = M3GlassConfig.defaultBlurScale;
+  M3DockLayout _m3DockLayout = M3DockLayout.fixed;
   UiStyle _uiStyle = UiStyle.prism;
   bool _pureBlack = false;
   M3ContrastLevel _contrastLevel = M3ContrastLevel.standard;
@@ -476,6 +480,14 @@ class Settings extends ChangeNotifier {
   bool _blockVideoStatus = false;
   bool _blockRetweetStatus = false;
   bool _blockPromoLinks = false;
+  bool _blockEmptyRetweet = false;
+  bool _blockFastRepost = false;
+  bool _backgroundAudio = false;
+  String _videoAspectMode = 'fit';
+  String _translateEndpoint = '';
+  String _translateApiKey = '';
+  String _translateModel = '';
+  String _translateTargetLang = 'zh-CN';
   List<String> _recentEmoticons = const [];
   AppIconShape _iconShape = AppIconShape.rounded;
   Set<HotBoard> _hotBoards = HotBoard.values.toSet();
@@ -635,6 +647,14 @@ class Settings extends ChangeNotifier {
     _m3ColorStyle = m3StyleIdx == null
         ? ColorStyle.expressive
         : ColorStyle.values[m3StyleIdx.clamp(0, ColorStyle.values.length - 1)];
+    _m3GlassMode = M3GlassMode.fromIndex(_readIntOrNull('m3_glass_mode'));
+    _m3GlassOpacity = normalizeM3GlassOpacity(
+      _readDouble('m3_glass_opacity', M3GlassConfig.defaultOpacity),
+    );
+    _m3GlassBlur = normalizeM3GlassBlur(
+      _readDouble('m3_glass_blur', M3GlassConfig.defaultBlurScale),
+    );
+    _m3DockLayout = M3DockLayout.fromIndex(_readIntOrNull('m3_dock_layout'));
     final glassIdx = _readIntOrNull('liquid_glass');
     _liquidGlass = glassIdx == null
         ? LiquidGlassLevel.standard
@@ -724,6 +744,14 @@ class Settings extends ChangeNotifier {
     _blockVideoStatus = _readBool('block_video_status', false);
     _blockRetweetStatus = _readBool('block_retweet_status', false);
     _blockPromoLinks = _readBool('block_promo_links', false);
+    _blockEmptyRetweet = _readBool('block_empty_retweet', false);
+    _blockFastRepost = _readBool('block_fast_repost', false);
+    _backgroundAudio = _readBool('background_audio', false);
+    _videoAspectMode = _readString('video_aspect_mode', 'fit');
+    _translateEndpoint = _readString('translate_endpoint', '');
+    _translateApiKey = _readString('translate_api_key', '');
+    _translateModel = _readString('translate_model', '');
+    _translateTargetLang = _readString('translate_target_lang', 'zh-CN');
     final rawRecentEmotions = _readStringList('recent_emoticons');
     if (rawRecentEmotions != null) {
       _recentEmoticons = [
@@ -830,6 +858,15 @@ class Settings extends ChangeNotifier {
   bool get predictiveBack => _predictiveBack;
   ColorStyle get colorStyle => _colorStyle;
   ColorStyle get m3ColorStyle => _m3ColorStyle;
+  M3GlassMode get m3GlassMode => _m3GlassMode;
+  double get m3GlassOpacity => _m3GlassOpacity;
+  double get m3GlassBlur => _m3GlassBlur;
+  M3GlassConfig get m3GlassConfig => M3GlassConfig(
+    mode: _m3GlassMode,
+    opacity: _m3GlassOpacity,
+    blurScale: _m3GlassBlur,
+  );
+  M3DockLayout get m3DockLayout => _m3DockLayout;
 
   /// 当前设计风格实际生效的配色方案（Prism 读 `color_style`，M3 读 `m3_color_style`）。
   ColorStyle get activeColorStyle => isM3 ? _m3ColorStyle : _colorStyle;
@@ -915,6 +952,14 @@ class Settings extends ChangeNotifier {
   bool get blockVideoStatus => _blockVideoStatus;
   bool get blockRetweetStatus => _blockRetweetStatus;
   bool get blockPromoLinks => _blockPromoLinks;
+  bool get blockEmptyRetweet => _blockEmptyRetweet;
+  bool get blockFastRepost => _blockFastRepost;
+  bool get backgroundAudio => _backgroundAudio;
+  String get videoAspectMode => _videoAspectMode;
+  String get translateEndpoint => _translateEndpoint;
+  String get translateApiKey => _translateApiKey;
+  String get translateModel => _translateModel;
+  String get translateTargetLang => _translateTargetLang;
   List<String> get recentEmoticons => List.unmodifiable(_recentEmoticons);
   AppIconShape get iconShape => _iconShape;
   Set<HotBoard> get hotBoards => _hotBoards;
@@ -1070,6 +1115,51 @@ class Settings extends ChangeNotifier {
     if (_m3ColorStyle == value) return;
     _m3ColorStyle = value;
     _prefs.setInt('m3_color_style', value.index);
+    notifyListeners();
+  }
+
+  void applyM3GlassMode(M3GlassMode value) {
+    if (_m3GlassMode == value) return;
+    _m3GlassMode = value;
+    _prefs.setInt('m3_glass_mode', value.indexValue);
+    notifyListeners();
+  }
+
+  void applyM3GlassOpacity(double value) {
+    final next = normalizeM3GlassOpacity(value);
+    if ((_m3GlassOpacity - next).abs() < 0.001) return;
+    _m3GlassOpacity = next;
+    _prefs.setDouble('m3_glass_opacity', next);
+    notifyListeners();
+  }
+
+  void applyM3GlassBlur(double value) {
+    final next = normalizeM3GlassBlur(value);
+    if ((_m3GlassBlur - next).abs() < 0.001) return;
+    _m3GlassBlur = next;
+    _prefs.setDouble('m3_glass_blur', next);
+    notifyListeners();
+  }
+
+  void applyM3GlassPreset(M3GlassPreset preset) {
+    final changed =
+        _m3GlassMode != preset.mode ||
+        (_m3GlassOpacity - preset.opacity).abs() >= 0.001 ||
+        (_m3GlassBlur - preset.blurScale).abs() >= 0.001;
+    if (!changed) return;
+    _m3GlassMode = preset.mode;
+    _m3GlassOpacity = preset.opacity;
+    _m3GlassBlur = preset.blurScale;
+    _prefs.setInt('m3_glass_mode', preset.mode.indexValue);
+    _prefs.setDouble('m3_glass_opacity', preset.opacity);
+    _prefs.setDouble('m3_glass_blur', preset.blurScale);
+    notifyListeners();
+  }
+
+  void applyM3DockLayout(M3DockLayout value) {
+    if (_m3DockLayout == value) return;
+    _m3DockLayout = value;
+    _prefs.setInt('m3_dock_layout', value.indexValue);
     notifyListeners();
   }
 
@@ -1539,6 +1629,60 @@ class Settings extends ChangeNotifier {
     if (_blockPromoLinks == value) return;
     _blockPromoLinks = value;
     _prefs.setBool('block_promo_links', value);
+    notifyListeners();
+  }
+
+  void applyBlockEmptyRetweet(bool value) {
+    if (_blockEmptyRetweet == value) return;
+    _blockEmptyRetweet = value;
+    _prefs.setBool('block_empty_retweet', value);
+    notifyListeners();
+  }
+
+  void applyBlockFastRepost(bool value) {
+    if (_blockFastRepost == value) return;
+    _blockFastRepost = value;
+    _prefs.setBool('block_fast_repost', value);
+    notifyListeners();
+  }
+
+  void applyBackgroundAudio(bool value) {
+    if (_backgroundAudio == value) return;
+    _backgroundAudio = value;
+    _prefs.setBool('background_audio', value);
+    notifyListeners();
+  }
+
+  void applyVideoAspectMode(String value) {
+    final clean = value.trim().isEmpty ? 'fit' : value.trim();
+    if (_videoAspectMode == clean) return;
+    _videoAspectMode = clean;
+    _prefs.setString('video_aspect_mode', clean);
+    notifyListeners();
+  }
+
+  void applyTranslateConfig({
+    String? endpoint,
+    String? apiKey,
+    String? model,
+    String? targetLang,
+  }) {
+    if (endpoint != null) {
+      _translateEndpoint = endpoint.trim();
+      _prefs.setString('translate_endpoint', _translateEndpoint);
+    }
+    if (apiKey != null) {
+      _translateApiKey = apiKey.trim();
+      _prefs.setString('translate_api_key', _translateApiKey);
+    }
+    if (model != null) {
+      _translateModel = model.trim();
+      _prefs.setString('translate_model', _translateModel);
+    }
+    if (targetLang != null && targetLang.trim().isNotEmpty) {
+      _translateTargetLang = targetLang.trim();
+      _prefs.setString('translate_target_lang', _translateTargetLang);
+    }
     notifyListeners();
   }
 

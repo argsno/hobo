@@ -59,6 +59,7 @@ class _FakeSearchRepo extends Repo {
     int page = 1,
     bool force = true,
     SearchSort sort = SearchSort.comprehensive,
+    SearchFilter filter = SearchFilter.empty,
   }) async => const FeedPage([], null);
 
   @override

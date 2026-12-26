@@ -161,15 +161,23 @@ class NoticeCenter extends ChangeNotifier {
   final CommentNoticeLoader? commentLoader;
   final LikeNoticeLoader? likeLoader;
 
-  /// 一屏最多留多少条、记住多少个已读 id。
+  /// 一屏最多留多少条、记住多少个已读 id / 已提醒 id。
   static const maxItems = 40;
   static const maxSeen = 400;
+  static const maxAnnounced = 500;
+
+  /// 回前台时若距上次成功检查不足该时长，不重复触发请求。
+  static const resumeRefreshCooldown = Duration(seconds: 15);
 
   String _uid = '';
   String _identity = '';
   List<NoticeItem> _items = const [];
   final Set<String> _seen = {};
   List<String> _seenOrder = const [];
+  final Set<String> _announced = {};
+  List<String> _announcedOrder = const [];
+  final Set<NoticeKind> _primedKinds = {};
+  final Map<NoticeKind, int> _highWaterMillis = {};
   int? _lastCheckedAt;
   bool _loading = false;
   bool _busy = false;
@@ -213,22 +221,38 @@ class NoticeCenter extends ChangeNotifier {
     _schedule();
   }
 
-  /// 前后台切换：后台不排定时拉取，回到前台补一次（把期间的攒着的一起提醒）。
+  /// 前后台切换：后台不排定时拉取，回到前台若已超过冷却期则补一次检查。
   void setForeground(bool value) {
     if (_foreground == value) return;
     _foreground = value;
     _schedule();
-    if (value && _booted) unawaited(refresh());
+    if (value && _booted) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final last = _lastCheckedAt ?? 0;
+      if (last <= 0 || now - last >= resumeRefreshCooldown.inMilliseconds) {
+        unawaited(refresh());
+      }
+    }
   }
 
   /// 手动 / 定时拉取。`announce` 为真时把新到的通知交给 [onHeadsUp]。
+  ///
+  /// 严格防误报策略（Issue #30）：
+  /// - 每类通知（评论 / 赞）的首次成功拉取只建立基线，不弹横幅；
+  /// - 已出现在 [_items] 或历史 [_announced] 集合里的 id 永不重复提醒；
+  /// - 若该类通知已有高水位时间戳，仅当 `item.millis > prevHighWater` 才视为新通知，
+  ///   避免移动端/桌面端赞接口切换或超过 [maxItems] 淘汰后把旧通知误报成新通知。
   Future<void> refresh({bool announce = true, bool force = true}) async {
     if (_disposed) return;
     if (!repo.hasSession()) {
-      if (_items.isEmpty && _seen.isEmpty) return;
+      if (_items.isEmpty && _seen.isEmpty && _announced.isEmpty) return;
       _items = const [];
       _seen.clear();
       _seenOrder = const [];
+      _announced.clear();
+      _announcedOrder = const [];
+      _primedKinds.clear();
+      _highWaterMillis.clear();
       _lastCheckedAt = null;
       notifyListeners();
       return;
@@ -253,36 +277,75 @@ class NoticeCenter extends ChangeNotifier {
       if (_disposed) return;
 
       final known = {for (final item in _items) item.id};
+      final primedBefore = Set<NoticeKind>.of(_primedKinds);
+      final prevHighWater = Map<NoticeKind, int>.of(_highWaterMillis);
       final merged = <String, NoticeItem>{
         for (final item in _items) item.id: item,
       };
+      final fetchedItems = <NoticeItem>[];
       Object? error;
+      var baselineChanged = false;
       if (commentPage != null) {
         error ??= commentPage.$2;
-        for (final comment in commentPage.$1?.items ?? const <Comment>[]) {
-          final item = NoticeItem.fromComment(comment);
-          if (item != null) merged[item.id] = item;
+        if (commentPage.$2 == null) {
+          if (_primedKinds.add(NoticeKind.comment)) baselineChanged = true;
+          for (final comment in commentPage.$1?.items ?? const <Comment>[]) {
+            final item = NoticeItem.fromComment(comment);
+            if (item == null) continue;
+            merged[item.id] = item;
+            fetchedItems.add(item);
+          }
         }
       }
       if (likePage != null) {
         error ??= likePage.$2;
-        for (final like in likePage.$1?.items ?? const <LikeNotice>[]) {
-          final item = NoticeItem.fromLike(like);
-          if (item != null) merged[item.id] = item;
+        if (likePage.$2 == null) {
+          if (_primedKinds.add(NoticeKind.like)) baselineChanged = true;
+          for (final like in likePage.$1?.items ?? const <LikeNotice>[]) {
+            final item = NoticeItem.fromLike(like);
+            if (item == null) continue;
+            merged[item.id] = item;
+            fetchedItems.add(item);
+          }
         }
       }
       final next = merged.values.toList()..sort(_newestFirst);
       final fresh = <NoticeItem>[
-        for (final item in next)
-          if (!known.contains(item.id) && isUnread(item.id)) item,
+        for (final item in fetchedItems)
+          if (announce &&
+              primedBefore.contains(item.kind) &&
+              !known.contains(item.id) &&
+              !_announced.contains(item.id) &&
+              isUnread(item.id) &&
+              ((prevHighWater[item.kind] ?? 0) <= 0 ||
+                  item.millis > prevHighWater[item.kind]!))
+            item,
       ];
+      // 去重并按最新优先排序横幅候选。
+      final uniqueFresh = <String, NoticeItem>{
+        for (final item in fresh) item.id: item,
+      }.values.toList()
+        ..sort(_newestFirst);
+
+      // 无论是否提醒，本次拉到的全部 id 都记入历史已提醒集合并推进高水位时间戳。
+      if (fetchedItems.isNotEmpty) {
+        _rememberAnnounced([for (final item in fetchedItems) item.id]);
+        for (final item in fetchedItems) {
+          final currentHigh = _highWaterMillis[item.kind] ?? 0;
+          if (item.millis > currentHigh) {
+            _highWaterMillis[item.kind] = item.millis;
+            baselineChanged = true;
+          }
+        }
+      }
+
       _items = List.unmodifiable(next.take(maxItems));
       _error = error?.toString();
       _lastCheckedAt = DateTime.now().millisecondsSinceEpoch;
-      _persist();
+      _persist(flush: baselineChanged || uniqueFresh.isNotEmpty);
       notifyListeners();
-      if (announce && fresh.isNotEmpty && settings.notifyBanner) {
-        onHeadsUp?.call(fresh);
+      if (announce && uniqueFresh.isNotEmpty && settings.notifyBanner) {
+        onHeadsUp?.call(uniqueFresh);
       }
     } finally {
       _loading = false;
@@ -338,6 +401,19 @@ class NoticeCenter extends ChangeNotifier {
       ..addAll(_seenOrder);
   }
 
+  /// 已提醒按最近使用排前面，超出上限就丢掉最早的。
+  void _rememberAnnounced(Iterable<String> ids) {
+    final fresh = ids.where((id) => id.isNotEmpty).toSet();
+    if (fresh.isEmpty) return;
+    _announcedOrder = [
+      ...fresh,
+      ..._announcedOrder.where((id) => !fresh.contains(id)),
+    ].take(maxAnnounced).toList();
+    _announced
+      ..clear()
+      ..addAll(_announcedOrder);
+  }
+
   void _restore() {
     final state = store.noticeState(_uid);
     final rawItems = state['items'];
@@ -359,16 +435,56 @@ class NoticeCenter extends ChangeNotifier {
     _seen
       ..clear()
       ..addAll(_seenOrder);
+    final rawAnnounced = state['announced'];
+    _announcedOrder = rawAnnounced is List
+        ? [for (final id in rawAnnounced) id.toString()]
+        : [for (final item in _items) item.id];
+    _announced
+      ..clear()
+      ..addAll(_announcedOrder);
+    final rawPrimed = state['primed'];
+    _primedKinds.clear();
+    if (rawPrimed is List) {
+      for (final key in rawPrimed) {
+        _primedKinds.add(NoticeKind.fromKey(key.toString()));
+      }
+    } else if (_items.isNotEmpty) {
+      // 兼容旧版 notices.json：按已有本地记录推断基线，避免升级首启把老通知全部弹一遍。
+      for (final item in _items) {
+        _primedKinds.add(item.kind);
+      }
+    }
+    _highWaterMillis.clear();
+    final rawHighWater = state['highWater'];
+    if (rawHighWater is Map) {
+      for (final entry in rawHighWater.entries) {
+        final kind = NoticeKind.fromKey(entry.key.toString());
+        final val = int.tryParse(entry.value.toString()) ?? 0;
+        if (val > 0) _highWaterMillis[kind] = val;
+      }
+    } else {
+      for (final item in _items) {
+        final cur = _highWaterMillis[item.kind] ?? 0;
+        if (item.millis > cur) _highWaterMillis[item.kind] = item.millis;
+      }
+    }
     _lastCheckedAt = int.tryParse(state['at']?.toString() ?? '');
   }
 
-  void _persist() {
+  void _persist({bool flush = false}) {
     if (_uid.isEmpty) return;
     store.saveNoticeState(
       _uid,
       items: [for (final item in _items) item.toJson()],
       seen: _seenOrder,
+      announced: _announcedOrder,
+      primedKinds: [for (final k in _primedKinds) k.key],
+      highWater: {
+        for (final entry in _highWaterMillis.entries)
+          if (entry.value > 0) entry.key.key: entry.value,
+      },
       checkedAt: _lastCheckedAt,
+      flush: flush,
     );
   }
 
@@ -394,6 +510,10 @@ class NoticeCenter extends ChangeNotifier {
     _items = const [];
     _seen.clear();
     _seenOrder = const [];
+    _announced.clear();
+    _announcedOrder = const [];
+    _primedKinds.clear();
+    _highWaterMillis.clear();
     _lastCheckedAt = null;
     _restore();
     _schedule();

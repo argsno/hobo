@@ -23,6 +23,16 @@ import '../widgets/glyphs.dart';
 import '../widgets/image_actions.dart' show formatBatchSaveSummary;
 import '../widgets/remote_image.dart';
 import '../widgets/status_card.dart' show picHeroTag;
+import '../widgets/tiled_long_image.dart';
+
+/// 判断实况视频是否已播放完毕（兼容部分机型 `STATE_ENDED` 时位置差几十毫秒或仅置位 `isCompleted`）。
+bool livePlaybackDidComplete(VideoPlayerValue value) {
+  if (value.isCompleted) return true;
+  final duration = value.duration;
+  return duration > Duration.zero &&
+      !value.isPlaying &&
+      value.position >= duration - const Duration(milliseconds: 120);
+}
 
 enum _LiveState { idle, loading, ready, failed }
 
@@ -356,6 +366,14 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   bool _livePlaying = false;
   bool _liveHolding = false;
   bool _liveMuted = false;
+  bool _liveCompleted = false;
+  bool _liveRebuilding = false;
+
+  // 动图（gifvideos）的 mp4 循环播放控制器（比超大 .gif 更流畅省流）。
+  int _gifGen = 0;
+  int? _gifPageIndex;
+  VideoPlayerController? _gifController;
+  bool _gifVideoReady = false;
 
   Pic get _currentPic => widget.pics[_index.clamp(0, widget.pics.length - 1)];
 
@@ -384,7 +402,9 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     }
     _ensureCaption(_index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_prepareLiveFor(_index));
+      if (!mounted) return;
+      unawaited(_prepareLiveFor(_index));
+      unawaited(_prepareGifFor(_index));
     });
     // 长图的自动放大要等展开动画走完（Hero 还在飞行时改矩阵会跟着一起晃）。
     final route = widget.routeAnimation;
@@ -456,7 +476,9 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   void dispose() {
     widget.routeAnimation?.removeStatusListener(_onRouteStatus);
     _liveGen++;
+    _gifGen++;
     _disposeLiveController();
+    _disposeGifController();
     _zoomController.dispose();
     _dragResetController.dispose();
     _panFling.dispose();
@@ -476,6 +498,66 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     }
   }
 
+  void _disposeGifController() {
+    final ctrl = _gifController;
+    _gifController = null;
+    _gifVideoReady = false;
+    _gifPageIndex = null;
+    if (ctrl != null) {
+      unawaited(ctrl.dispose());
+    }
+  }
+
+  Future<void> _prepareGifFor(int index) async {
+    if (!mounted || index < 0 || index >= widget.pics.length) return;
+    final pic = widget.pics[index];
+    final gifUrl = pic.gifVideoUrl;
+    if (!pic.isGif || gifUrl.isEmpty) {
+      if (_gifController != null || _gifVideoReady) {
+        setState(_disposeGifController);
+      }
+      return;
+    }
+    if (_gifPageIndex == index && _gifController != null) return;
+    _disposeGifController();
+    final gen = ++_gifGen;
+    _gifPageIndex = index;
+    final cookie = context.read<Repo>().cookie();
+    final ctrl = VideoPlayerController.networkUrl(
+      Uri.parse(gifUrl),
+      httpHeaders: {
+        'Referer': 'https://m.weibo.cn/',
+        if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+      },
+    );
+    try {
+      await ctrl.initialize().timeout(const Duration(seconds: 12));
+      if (!mounted || gen != _gifGen) {
+        await ctrl.dispose();
+        return;
+      }
+      await ctrl.setVolume(0);
+      await ctrl.setLooping(true);
+      await ctrl.play();
+      if (!mounted || gen != _gifGen) {
+        await ctrl.dispose();
+        return;
+      }
+      setState(() {
+        _gifController = ctrl;
+        _gifVideoReady = true;
+      });
+    } on Object {
+      await ctrl.dispose();
+      if (mounted && gen == _gifGen) {
+        setState(() {
+          _gifController = null;
+          _gifVideoReady = false;
+        });
+      }
+    }
+  }
+
   void _resetLiveState() {
     _liveGen++;
     _disposeLiveController();
@@ -484,6 +566,16 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     _liveFile = null;
     _livePlaying = false;
     _liveHolding = false;
+    _liveCompleted = false;
+    _liveRebuilding = false;
+  }
+
+  Future<VideoPlayerController> _createLiveController(File file) async {
+    final ctrl = VideoPlayerController.file(file);
+    await ctrl.initialize();
+    await ctrl.setLooping(false);
+    await ctrl.setVolume(_liveMuted ? 0 : 1);
+    return ctrl;
   }
 
   Future<void> _prepareLiveFor(int index, {bool forceRetry = false}) async {
@@ -508,6 +600,8 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       _liveState = _LiveState.loading;
       _liveFile = null;
       _livePlaying = false;
+      _liveCompleted = false;
+      _liveRebuilding = false;
     });
 
     try {
@@ -518,19 +612,17 @@ class _ImageViewerPageState extends State<ImageViewerPage>
         force: forceRetry,
       );
       if (!mounted || gen != _liveGen) return;
-      final ctrl = VideoPlayerController.file(file);
-      await ctrl.initialize();
+      final ctrl = await _createLiveController(file);
       if (!mounted || gen != _liveGen) {
         await ctrl.dispose();
         return;
       }
-      await ctrl.setLooping(false);
-      await ctrl.setVolume(_liveMuted ? 0 : 1);
       ctrl.addListener(_onLiveVideoTick);
       setState(() {
         _liveFile = file;
         _liveController = ctrl;
         _liveState = _LiveState.ready;
+        _liveCompleted = false;
       });
       if (_liveHolding) {
         unawaited(_startLivePlayback());
@@ -548,26 +640,55 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   void _onLiveVideoTick() {
     final ctrl = _liveController;
     if (ctrl == null || !mounted || !_livePlaying) return;
-    final value = ctrl.value;
-    final duration = value.duration;
-    if (duration > Duration.zero &&
-        !value.isPlaying &&
-        value.position >= duration - const Duration(milliseconds: 60)) {
+    if (livePlaybackDidComplete(ctrl.value)) {
+      _liveCompleted = true;
       if (_liveHolding) {
+        // 长按期间播完自动重建播放器循环。
+        unawaited(_startLivePlayback(forceRebuild: true));
         return;
       }
       setState(() => _livePlaying = false);
-      unawaited(ctrl.seekTo(Duration.zero));
     }
   }
 
-  Future<void> _startLivePlayback() async {
-    final ctrl = _liveController;
+  Future<void> _startLivePlayback({bool forceRebuild = false}) async {
+    final file = _liveFile;
+    var ctrl = _liveController;
     if (ctrl == null || !ctrl.value.isInitialized) return;
-    HapticFeedback.lightImpact();
-    await ctrl.setVolume(_liveMuted ? 0 : 1);
-    await ctrl.seekTo(Duration.zero);
+    final needsRebuild =
+        forceRebuild || _liveCompleted || ctrl.value.isCompleted;
+    if (needsRebuild && file != null) {
+      if (_liveRebuilding) return;
+      _liveRebuilding = true;
+      final gen = _liveGen;
+      try {
+        final fresh = await _createLiveController(file);
+        if (!mounted || gen != _liveGen) {
+          await fresh.dispose();
+          return;
+        }
+        _disposeLiveController();
+        fresh.addListener(_onLiveVideoTick);
+        _liveController = fresh;
+        _liveCompleted = false;
+        ctrl = fresh;
+      } on Object {
+        if (mounted && gen == _liveGen) {
+          setState(() => _livePlaying = false);
+        }
+        return;
+      } finally {
+        _liveRebuilding = false;
+      }
+    }
     if (!mounted || !identical(ctrl, _liveController)) return;
+    if (!_liveHolding) HapticFeedback.lightImpact();
+    await ctrl.setVolume(_liveMuted ? 0 : 1);
+    if (!needsRebuild) {
+      await ctrl.seekTo(Duration.zero);
+    }
+    if (!mounted || !identical(ctrl, _liveController)) return;
+    _liveCompleted = false;
     setState(() => _livePlaying = true);
     await ctrl.play();
   }
@@ -581,7 +702,9 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     await ctrl.pause();
     await Future<void>.delayed(const Duration(milliseconds: 220));
     if (!mounted || !identical(ctrl, _liveController) || _livePlaying) return;
-    await ctrl.seekTo(Duration.zero);
+    if (!_liveCompleted && !ctrl.value.isCompleted) {
+      await ctrl.seekTo(Duration.zero);
+    }
   }
 
   void _onLiveHoldStart(int index) {
@@ -1450,8 +1573,10 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                     _currentZoomed = scale > 1.03;
                     _pageLocked = _locksPaging(index, scale);
                     _resetLiveState();
+                    _disposeGifController();
                   });
                   unawaited(_prepareLiveFor(index));
+                  unawaited(_prepareGifFor(index));
                   _maybeAutoReadable(index);
                   _ensureCaption(index);
                 },
@@ -1498,12 +1623,26 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     final original =
         context.read<Settings>().imageBrowseQuality ==
         ImageBrowseQuality.original;
-    final largeUrl = original && pic.large.isNotEmpty
-        ? pic.large
-        : (pic.large.isNotEmpty ? pic.large : pic.thumb);
+    // 若信息流里 `thumb` 已是 `.gif` 而 `large` 被给成静态扩展名，优先取 `.gif` 保证能动。
+    final prefersThumbGif =
+        pic.thumb.toLowerCase().split('?').first.endsWith('.gif') &&
+        !pic.large.toLowerCase().split('?').first.endsWith('.gif');
+    final largeUrl = prefersThumbGif
+        ? pic.thumb
+        : (original && pic.large.isNotEmpty
+              ? pic.large
+              : (pic.large.isNotEmpty ? pic.large : pic.thumb));
     final isCurrentLive =
         pic.isLive && index == _index && _livePageIndex == index;
     final liveCtrl = isCurrentLive ? _liveController : null;
+    final isCurrentGifVideo =
+        pic.isGif &&
+        index == _index &&
+        _gifPageIndex == index &&
+        _gifVideoReady &&
+        _gifController != null &&
+        _gifController!.value.isInitialized;
+    final gifCtrl = isCurrentGifVideo ? _gifController : null;
 
     final knownAspect = pic.width > 0 && pic.height > 0
         ? pic.width / pic.height
@@ -1597,6 +1736,31 @@ class _ImageViewerPageState extends State<ImageViewerPage>
           ],
         );
       }
+    } else if (gifCtrl != null) {
+      final size = gifCtrl.value.size;
+      final aspect = knownAspect ??
+          (gifCtrl.value.aspectRatio > 0 ? gifCtrl.value.aspectRatio : 1.0);
+      content = AspectRatio(
+        aspectRatio: aspect,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            heroWidget,
+            IgnorePointer(
+              child: ClipRect(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(
+                    width: size.width > 0 ? size.width : 1,
+                    height: size.height > 0 ? size.height : 1,
+                    child: VideoPlayer(gifCtrl),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
     } else if (knownAspect != null && knownAspect > 0) {
       // 将目标 Hero 精确约束到图片原始宽高比：展开/收起时 `BoxFit.cover` 与最终画面
       // 严丝合缝，不会出现跳变或拉伸黑边。
@@ -1675,6 +1839,9 @@ class _ProgressiveViewerImage extends StatefulWidget {
 
 class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
   bool _largeLoaded = false;
+  int _naturalWidth = 0;
+  int _naturalHeight = 0;
+  File? _tiledFile;
   ImageStream? _stream;
   ImageStreamListener? _listener;
 
@@ -1695,6 +1862,9 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
     if (oldWidget.largeUrl != widget.largeUrl ||
         oldWidget.thumbUrl != widget.thumbUrl) {
       _largeLoaded = false;
+      _naturalWidth = 0;
+      _naturalHeight = 0;
+      _tiledFile = null;
       _resolveNaturalSize();
     }
   }
@@ -1732,7 +1902,25 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
     );
     final stream = provider.resolve(createLocalImageConfiguration(context));
     final listener = ImageStreamListener((info, _) {
-      widget.onResolvedSize?.call(info.image.width, info.image.height);
+      final w = info.image.width;
+      final h = info.image.height;
+      widget.onResolvedSize?.call(w, h);
+      if (shouldUseTiledLongImage(w, h) &&
+          !widget.largeUrl.toLowerCase().split('?').first.endsWith('.gif')) {
+        final targetUrl = widget.largeUrl;
+        unawaited(
+          ImageDiskCache.cachedFileOf(targetUrl).then((file) {
+            if (!mounted || widget.largeUrl != targetUrl || file == null) {
+              return;
+            }
+            setState(() {
+              _naturalWidth = w;
+              _naturalHeight = h;
+              _tiledFile = file;
+            });
+          }),
+        );
+      }
     }, onError: (_, _) {});
     stream.addListener(listener);
     _stream = stream;
@@ -1747,7 +1935,7 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
     if (largeUrl.isEmpty) {
       return const ColoredBox(color: Color(0xFF111111));
     }
-    return Stack(
+    final baseStack = Stack(
       fit: StackFit.expand,
       children: [
         if (hasSeparateThumb && !_largeLoaded)
@@ -1875,6 +2063,17 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
         ),
       ],
     );
+    if (_largeLoaded &&
+        _tiledFile != null &&
+        shouldUseTiledLongImage(_naturalWidth, _naturalHeight)) {
+      return TiledLongImageView(
+        filePath: _tiledFile!.path,
+        width: _naturalWidth,
+        height: _naturalHeight,
+        fallback: baseStack,
+      );
+    }
+    return baseStack;
   }
 }
 

@@ -138,6 +138,13 @@ class UserTile extends StatelessWidget {
                       const SizedBox(width: 4),
                       MemberBadge(svip: user.membership == Membership.svip),
                     ],
+                    if (user.mutual) ...[
+                      const SizedBox(width: 6),
+                      _RelationChip(label: '互相关注', emphasized: true),
+                    ] else if (user.followMe) ...[
+                      const SizedBox(width: 6),
+                      _RelationChip(label: '关注了你', emphasized: false),
+                    ],
                   ],
                 ),
                 if (description.isNotEmpty) ...[
@@ -171,6 +178,36 @@ class UserTile extends StatelessWidget {
   }
 }
 
+class _RelationChip extends StatelessWidget {
+  const _RelationChip({required this.label, required this.emphasized});
+
+  final String label;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: ShapeDecoration(
+        color: emphasized
+            ? scheme.primary.withValues(alpha: 0.14)
+            : scheme.surfaceContainerHighest,
+        shape: AppShape.full,
+      ),
+      child: Text(
+        label,
+        style: AppTextStyle.caption2.of(context).copyWith(
+          fontSize: 10,
+          height: 1.15,
+          fontWeight: FontWeight.w600,
+          color: emphasized ? scheme.primary : scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 /// 用户列表页的主体：滚动到底自动翻页。
 class UserListView extends StatefulWidget {
   const UserListView({
@@ -178,6 +215,7 @@ class UserListView extends StatefulWidget {
     required this.controller,
     this.onOpen,
     this.leading = const [],
+    this.topInset,
     this.emptyTitle = '这里还没有人',
     this.emptyMessage,
     this.trailingOf,
@@ -186,6 +224,9 @@ class UserListView extends StatefulWidget {
   final UserListController controller;
   final ValueChanged<User>? onOpen;
   final List<Widget> leading;
+
+  /// 自定义列表顶部留白；上方已有固定搜索栏时传小值（如 `4`），避免重复叠加 [pageTopInset]。
+  final double? topInset;
   final String emptyTitle;
   final String? emptyMessage;
   final Widget Function(User user)? trailingOf;
@@ -248,7 +289,7 @@ class _UserListViewState extends State<UserListView> {
       child: ListView.builder(
         padding: EdgeInsets.fromLTRB(
           16,
-          pageTopInset(context),
+          widget.topInset ?? pageTopInset(context),
           16,
           pageBottomInset(context),
         ),

@@ -10,8 +10,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
+import java.io.ByteArrayOutputStream
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -264,6 +271,21 @@ class MainActivity : FlutterActivity() {
                             val height = call.argument<Number>("height")?.toInt() ?: 9
                             result.success(enterPipMode(width, height))
                         }
+                        "setBackgroundAudio" -> {
+                            val enabled = call.argument<Boolean>("enabled") ?: false
+                            configureBackgroundAudio(enabled)
+                            result.success(null)
+                        }
+                        "captureFrame" -> {
+                            val url = call.argument<String>("url").orEmpty()
+                            val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
+                            @Suppress("UNCHECKED_CAST")
+                            val headers = call.argument<Map<String, String>>("headers").orEmpty()
+                            Thread {
+                                val bytes = extractVideoFramePng(url, positionMs, headers)
+                                runOnUiThread { result.success(bytes) }
+                            }.start()
+                        }
                         else -> result.notImplemented()
                     }
                 } catch (t: Throwable) {
@@ -271,6 +293,28 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hobo/image_tiler")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "probeSize" -> {
+                        val path = call.argument<String>("path").orEmpty()
+                        result.success(probeImageSize(path))
+                    }
+                    "decodeRegion" -> {
+                        val path = call.argument<String>("path").orEmpty()
+                        val left = call.argument<Number>("left")?.toInt() ?: 0
+                        val top = call.argument<Number>("top")?.toInt() ?: 0
+                        val width = call.argument<Number>("width")?.toInt() ?: 0
+                        val height = call.argument<Number>("height")?.toInt() ?: 0
+                        val targetWidth = call.argument<Number>("targetWidth")?.toInt() ?: 1080
+                        Thread {
+                            val bytes = decodeImageRegionPng(path, left, top, width, height, targetWidth)
+                            runOnUiThread { result.success(bytes) }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
             .setMethodCallHandler { call, result ->
                 try {
@@ -964,6 +1008,99 @@ class MainActivity : FlutterActivity() {
             }
         }
         return null
+    }
+
+    private fun configureBackgroundAudio(enabled: Boolean) {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .build()
+            audio.requestAudioFocus(req)
+        }
+    }
+
+    private fun extractVideoFramePng(
+        url: String,
+        positionMs: Long,
+        headers: Map<String, String>,
+    ): ByteArray? {
+        if (url.isBlank()) return null
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                retriever.setDataSource(url, headers)
+            } else {
+                retriever.setDataSource(url)
+            }
+            val bitmap = retriever.getFrameAtTime(
+                positionMs.coerceAtLeast(0L) * 1000L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            ) ?: return null
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+            bitmap.recycle()
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun probeImageSize(path: String): Map<String, Int>? {
+        val file = File(path)
+        if (!file.isFile) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        return mapOf("width" to opts.outWidth, "height" to opts.outHeight)
+    }
+
+    private fun decodeImageRegionPng(
+        path: String,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+        targetWidth: Int,
+    ): ByteArray? {
+        if (width <= 0 || height <= 0 || !File(path).isFile) return null
+        var decoder: BitmapRegionDecoder? = null
+        return try {
+            decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                BitmapRegionDecoder.newInstance(path)
+            } else {
+                @Suppress("DEPRECATION")
+                BitmapRegionDecoder.newInstance(path, false)
+            }
+            val sample = if (targetWidth > 0 && width > targetWidth) {
+                var s = 1
+                while (width / (s * 2) >= targetWidth) s *= 2
+                s
+            } else {
+                1
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val rect = Rect(left, top, left + width, top + height)
+            val bitmap = decoder.decodeRegion(rect, opts) ?: return null
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
+            bitmap.recycle()
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            decoder?.recycle()
+        }
     }
 
     override fun onDestroy() {

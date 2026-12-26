@@ -940,6 +940,38 @@ class Store {
 
   void clearRecentSuperTopics() => _write('super_topics.json', const <Object>[]);
 
+  // ---- 关注列表变动快照（纯本地 diff，按账号保存） ----
+
+  List<User> followSnapshot(String uid) {
+    if (uid.isEmpty) return const [];
+    final root = _readObject('follow_snapshot.json');
+    final entry = root[uid];
+    if (entry is! List) return const [];
+    final out = <User>[];
+    for (final raw in entry) {
+      final user = User.from(jObj(raw));
+      if (user != null) out.add(user);
+    }
+    return out;
+  }
+
+  void saveFollowSnapshot(String uid, List<User> users) {
+    if (uid.isEmpty) return;
+    final root = Map<String, dynamic>.from(_readObject('follow_snapshot.json'));
+    root[uid] = [
+      for (final u in users)
+        {
+          'id': u.id,
+          'screen_name': u.name,
+          'avatar_large': u.avatar,
+          'verified': u.verified,
+          'following': true,
+          if (u.followMe) 'follow_me': true,
+        },
+    ];
+    _write('follow_snapshot.json', root, flush: true);
+  }
+
   // ---- 超话当日签到记录（按账号 + 北京时间日期键保存） ----
 
   Set<String> checkedInSuperTopics(String uid, String dateKey) {
@@ -1005,12 +1037,23 @@ class Store {
     String uid, {
     required List<Map<String, dynamic>> items,
     required List<String> seen,
+    List<String> announced = const [],
+    List<String> primedKinds = const [],
+    Map<String, int> highWater = const {},
     int? checkedAt,
+    bool flush = false,
   }) {
     if (uid.isEmpty) return;
     final root = _readObject('notices.json');
-    root[uid] = {'items': items, 'seen': seen, 'at': ?checkedAt};
-    _write('notices.json', root);
+    root[uid] = {
+      'items': items,
+      'seen': seen,
+      if (announced.isNotEmpty) 'announced': announced,
+      if (primedKinds.isNotEmpty) 'primed': primedKinds,
+      if (highWater.isNotEmpty) 'highWater': highWater,
+      'at': ?checkedAt,
+    };
+    _write('notices.json', root, flush: flush);
   }
 
   // ---- 信息流续看快照：按账号 + 栏目存一份列表与位置 ----

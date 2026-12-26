@@ -44,6 +44,87 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   bool _checkingUpdate = false;
 
+  Future<void> _editTranslateConfig(Settings settings) async {
+    final endpointCtrl = TextEditingController(text: settings.translateEndpoint);
+    final keyCtrl = TextEditingController(text: settings.translateApiKey);
+    final modelCtrl = TextEditingController(text: settings.translateModel);
+    final langCtrl = TextEditingController(text: settings.translateTargetLang);
+    final saved = await showFloatingDialog<bool>(
+      context: context,
+      child: AlertDialog(
+        title: '翻译引擎设置',
+        showRim: false,
+        hasFields: true,
+        actions: [
+          TextButton(
+            onPressed: () {
+              endpointCtrl.clear();
+              keyCtrl.clear();
+              modelCtrl.clear();
+              langCtrl.text = 'zh-CN';
+            },
+            child: const Text('清空'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('保存'),
+          ),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 260, maxWidth: 340),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: endpointCtrl,
+                decoration: const InputDecoration(
+                  hintText: '端点 URL（留空优先微博翻译；支持 OpenAI/DeepL）',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: keyCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(hintText: 'API Key（仅存本机）'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: modelCtrl,
+                decoration: const InputDecoration(
+                  hintText: '模型名（如 gpt-4o-mini，DeepL 可留空）',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: langCtrl,
+                decoration: const InputDecoration(
+                  hintText: '目标语言（默认 zh-CN）',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (saved == true) {
+      settings.applyTranslateConfig(
+        endpoint: endpointCtrl.text,
+        apiKey: keyCtrl.text,
+        model: modelCtrl.text,
+        targetLang: langCtrl.text,
+      );
+      if (mounted) showHoboToast(context, '翻译设置已保存');
+    }
+    endpointCtrl.dispose();
+    keyCtrl.dispose();
+    modelCtrl.dispose();
+    langCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<Settings>();
@@ -65,7 +146,7 @@ class _SettingsPageState extends State<SettingsPage> {
               HoboRow(
                 title: 'MD Glass 界面风格',
                 subtitle: isM3
-                    ? 'Material 3 Expressive · 2.0 新增'
+                    ? 'M3 Expressive · ${settings.m3GlassMode.label}'
                     : 'Prism 液态玻璃 · 默认',
                 leading: GlyphIcon(
                   isM3 ? Glyphs.sparkles : Glyphs.palette,
@@ -261,14 +342,23 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               if (hoboRuntimeIsAndroid)
-                HoboRow(
-                  title: '预测性返回手势',
-                  subtitle: '边缘侧滑实时预览页面与弹层返回（兼容国产 ROM 边缘接管）',
-                  leading: const GlyphIcon(Glyphs.chevronBack, size: 20),
-                  trailing: Switch(
-                    value: settings.predictiveBack,
-                    onChanged: settings.applyPredictiveBack,
-                  ),
+                Builder(
+                  builder: (context) {
+                    final reduceActive =
+                        settings.reduceMotion ||
+                        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+                    return HoboRow(
+                      title: '预测性返回手势',
+                      subtitle: reduceActive
+                          ? '已开启减少界面动效，边缘手势已交还系统全局返回'
+                          : '边缘侧滑实时预览页面与弹层返回（兼容国产 ROM 边缘接管）',
+                      leading: const GlyphIcon(Glyphs.chevronBack, size: 20),
+                      trailing: Switch(
+                        value: settings.predictiveBack,
+                        onChanged: settings.applyPredictiveBack,
+                      ),
+                    );
+                  },
                 ),
             ],
           ),
@@ -368,6 +458,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 leading: const GlyphIcon(HoboGlyphs.hd, size: 20),
                 showChevron: true,
                 onPressed: () => _pickVideoQualityPref(settings),
+              ),
+              HoboRow(
+                title: '后台音频播放',
+                subtitle: '切到后台或息屏时保持视频声音继续播放',
+                leading: const GlyphIcon(HoboGlyphs.volumeOn, size: 20),
+                trailing: Switch(
+                  value: settings.backgroundAudio,
+                  onChanged: settings.applyBackgroundAudio,
+                ),
+              ),
+              HoboRow(
+                title: '翻译引擎设置',
+                subtitle: settings.translateEndpoint.isEmpty
+                    ? '优先微博翻译（可自填 OpenAI 兼容 / DeepL 端点）'
+                    : '自定义端点：${settings.translateTargetLang}',
+                leading: const GlyphIcon(HoboGlyphs.link, size: 20),
+                showChevron: true,
+                onPressed: () => _editTranslateConfig(settings),
               ),
             ],
           ),
