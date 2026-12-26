@@ -4,6 +4,7 @@
 
 ## 问题修复
 
+- **超长图分块完整显示热修**：修复 `TiledLongImageView` 仅请求第 0 块且嵌套内层 `SingleChildScrollView` 导致底部切片持续显示深灰占位块的问题；移除内层滚动容器、底层始终保留完整原图 `fallback`，并联动外层 `TransformationController` 动态加载全部可见切片与上下缓冲。
 - **视频默认最高清晰度失效（#28）**：偏好为空（「自动（默认最高）」）时明确按分辨率与语义档位（`超清 > 高清 > 标清 > 流畅`）选取最高可用流；移动端 ≤2 档视频回源补齐桌面 `playback_list` 后，若获取到更高清晰度则按当前进度无缝切换升级。
 - **信息流动图直接点开不播（#28）**：为 `Pic` 新增独立 `gifVideoUrl`（保留 `isLive == false`），信息流卡片对 `.gif` 跳过 `/mw690/` 缩略重写与 `ResizeImage` 下采样并补 `GIF` 角标；看图页自动静音循环播放动图 mp4，失败回退 `.gif`。
 - **实况图播完无法重播（#28）**：兼容 `isCompleted` 与末尾阈值判定，重播与长按循环时重建 `VideoPlayerController.file` 规避 ExoPlayer `STATE_ENDED` 重播卡死问题。
@@ -40,9 +41,9 @@
 ## 安装包与校验
 
 - **Android ARM64 精简包**：`hobo-2.0.8-arm64.apk`（`arm64-v8a`，`build 46`，`23.1 MB` / `24,171,223 bytes`）
-  - SHA-256：`3d52b1ee0f12fb3cbcc4b0aec7c36cffba1d1d188faec2228e6e1b1a5e2da613`
-- **Android 通用包**：`hobo-2.0.8-universal.apk`（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`build 46`，`63.9 MB` / `67,034,473 bytes`）
-  - SHA-256：`7a73981a352754916d35ab2c8fb14813840a73a433a64fc986b0b336ef68e612`
+  - SHA-256：`a9f00fde75f65321473f5720a63d0067da3740cd2b9f9c15de70decdb62effd3`
+- **Android 通用包**：`hobo-2.0.8-universal.apk`（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`build 46`，`64.0 MB` / `67,067,241 bytes`）
+  - SHA-256：`656978b83a83d8a13fb033fef4f301b276a19f7f5d4ea736cfcdc2e386bb831e`
 - **iOS / iPadOS 未签名包**：`Hobo-2.0.8-46-unsigned.ipa`（由 GitHub Actions `macos-15` 自动构建并挂接至本 Release，校验值见 `.sha256` 附件）
 
 > Android 两个安装包使用相同的 `versionCode = 46`，均为 debug 签名仅供测试与自装；可互相直接覆盖升级，登录态与设置保留。

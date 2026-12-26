@@ -1657,6 +1657,8 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       thumbUrl: pic.thumb,
       largeUrl: largeUrl,
       fit: knownAspect != null ? BoxFit.cover : BoxFit.contain,
+      transformController: _controllerFor(index),
+      viewportSize: _viewport,
       onResolvedSize: (width, height) {
         if (width > 0 && height > 0) {
           _recordResolvedAspect(index, width / height);
@@ -1824,12 +1826,16 @@ class _ProgressiveViewerImage extends StatefulWidget {
     required this.thumbUrl,
     required this.largeUrl,
     required this.fit,
+    this.transformController,
+    this.viewportSize = Size.zero,
     this.onResolvedSize,
   });
 
   final String thumbUrl;
   final String largeUrl;
   final BoxFit fit;
+  final TransformationController? transformController;
+  final Size viewportSize;
   final void Function(int width, int height)? onResolvedSize;
 
   @override
@@ -2070,6 +2076,8 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
         filePath: _tiledFile!.path,
         width: _naturalWidth,
         height: _naturalHeight,
+        transformController: widget.transformController,
+        viewportSize: widget.viewportSize,
         fallback: baseStack,
       );
     }

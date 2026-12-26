@@ -1,8 +1,12 @@
 /// 超长图分块解码引擎（Tiling）：
 ///
-/// 原图高度超过安全阈值（`height > 4096px` 或高宽比 `> 3.5`）时，不再整张纹理送入 GPU，
-/// 而是通过原生 `BitmapRegionDecoder`（Android）/ `CGImageSource`（iOS）按视口可见区间
-/// 局部切片解码，仅缓存可见块及上下各 1 块缓冲并及时释放离屏 `ui.Image`。
+/// 原图高度超过安全阈值（`height > 4096px` 或高宽比 `> 3.5`）时，在保留底层
+/// [fallback] 完整可视画面的同时，通过原生 `BitmapRegionDecoder`（Android）/
+/// `CGImageSource`（iOS）按外层 `InteractiveViewer` 实际可见区间异步切片解码并叠加
+/// 高清瓦片，确保：
+/// - 任何时刻绝不出现未解码完的 `#141414` 深灰空洞；
+/// - 不嵌套内层 `SingleChildScrollView`，与外层缩放、长图自动铺宽及 1.6x 平移完全一致；
+/// - 仅保留可见区及上下缓冲切片，及时释放离屏 `ui.Image`。
 library;
 
 import 'dart:async';
@@ -54,7 +58,7 @@ List<ImageTileSlice> computeImageTiles({
   return out;
 }
 
-/// 计算当前滚动视口 `[visibleTop, visibleBottom]` 需要保留的切片下标集合（含上下各 1 块缓冲）。
+/// 计算当前滚动视口 `[visibleTop, visibleBottom]` 需要保留的切片下标集合（含上下各 [buffer] 块缓冲）。
 Set<int> visibleTileIndices({
   required List<ImageTileSlice> tiles,
   required double visibleTop,
@@ -75,6 +79,47 @@ Set<int> visibleTileIndices({
   final lo = (first - buffer).clamp(0, tiles.length - 1);
   final hi = (last + buffer).clamp(0, tiles.length - 1);
   return {for (var i = lo; i <= hi; i++) i};
+}
+
+/// 根据外层 `InteractiveViewer` 的变换矩阵计算当前可见（含缓冲）的切片集合。
+Set<int> visibleTilesForTransform({
+  required List<ImageTileSlice> tiles,
+  required int imageWidth,
+  required int imageHeight,
+  required Size viewportSize,
+  required Matrix4 transform,
+  int buffer = 1,
+}) {
+  if (tiles.isEmpty) return const {};
+  if (imageWidth <= 0 || imageHeight <= 0 || viewportSize.isEmpty) {
+    return {for (final t in tiles) t.index};
+  }
+  final aspect = imageWidth / imageHeight;
+  final fitWidth = viewportSize.height * aspect;
+  final contentW = fitWidth <= viewportSize.width ? fitWidth : viewportSize.width;
+  final contentH =
+      fitWidth <= viewportSize.width ? viewportSize.height : viewportSize.width / aspect;
+  if (contentW <= 0 || contentH <= 0) {
+    return {for (final t in tiles) t.index};
+  }
+  final originY = (viewportSize.height - contentH) / 2;
+  final scale = transform.getMaxScaleOnAxis();
+  if (!scale.isFinite || scale <= 0.01) {
+    return {for (final t in tiles) t.index};
+  }
+  final ty = transform.getTranslation().y;
+  final visTopContent = (-ty) / scale - originY;
+  final visBottomContent = (viewportSize.height - ty) / scale - originY;
+  final pxScale = imageHeight / contentH;
+  final visibleTopPx = (visTopContent * pxScale).clamp(0.0, imageHeight.toDouble());
+  final visibleBottomPx =
+      (visBottomContent * pxScale).clamp(0.0, imageHeight.toDouble());
+  return visibleTileIndices(
+    tiles: tiles,
+    visibleTop: visibleTopPx,
+    visibleBottom: visibleBottomPx,
+    buffer: buffer,
+  );
 }
 
 /// 与原生 `hobo/image_tiler` 通道交互的切片解码器。
@@ -119,7 +164,10 @@ abstract final class NativeImageTiler {
   }
 }
 
-/// 超长图分块渲染视图：原生不可用时返回 [fallback]。
+/// 超长图分块叠加视图：
+/// - 底层始终绘制 [fallback]（已解码原图/缩略图），未就绪切片完全透明，杜绝黑/灰块遮挡；
+/// - 不创建内层滚动容器，由外层 `InteractiveViewer` + `LongImageFit` 统一接管缩放与平移；
+/// - 原生切片通道不可用或出错时静默退回 [fallback]。
 class TiledLongImageView extends StatefulWidget {
   const TiledLongImageView({
     super.key,
@@ -127,6 +175,10 @@ class TiledLongImageView extends StatefulWidget {
     required this.width,
     required this.height,
     required this.fallback,
+    this.transformController,
+    this.viewportSize = Size.zero,
+    this.maxConcurrentLoads = 3,
+    this.maxCachedTiles = 12,
   });
 
   final String filePath;
@@ -134,32 +186,122 @@ class TiledLongImageView extends StatefulWidget {
   final int height;
   final Widget fallback;
 
+  /// 外层 `InteractiveViewer` 的变换控制器：缩放/拖动时按可见区间动态加载与释放切片。
+  final TransformationController? transformController;
+
+  /// 外层看图页视口尺寸；为空时视为整图可见。
+  final Size viewportSize;
+
+  final int maxConcurrentLoads;
+  final int maxCachedTiles;
+
   @override
   State<TiledLongImageView> createState() => _TiledLongImageViewState();
 }
 
 class _TiledLongImageViewState extends State<TiledLongImageView> {
-  late final List<ImageTileSlice> _tiles = computeImageTiles(
+  late List<ImageTileSlice> _tiles = _buildTiles();
+  final Map<int, ui.Image> _decoded = {};
+  final Set<int> _loading = {};
+  final List<int> _queue = [];
+  Timer? _syncDebounce;
+  bool _failed = false;
+
+  List<ImageTileSlice> _buildTiles() => computeImageTiles(
     width: widget.width,
     height: widget.height,
   );
-  final Map<int, ui.Image> _decoded = {};
-  final Set<int> _loading = {};
-  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadTile(0));
+    widget.transformController?.addListener(_onTransformChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncVisibleTiles());
+  }
+
+  @override
+  void didUpdateWidget(covariant TiledLongImageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.transformController != widget.transformController) {
+      oldWidget.transformController?.removeListener(_onTransformChanged);
+      widget.transformController?.addListener(_onTransformChanged);
+    }
+    if (oldWidget.filePath != widget.filePath ||
+        oldWidget.width != widget.width ||
+        oldWidget.height != widget.height) {
+      _clearDecoded();
+      _queue.clear();
+      _failed = false;
+      _tiles = _buildTiles();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncVisibleTiles());
+    } else if (oldWidget.viewportSize != widget.viewportSize) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncVisibleTiles());
+    }
   }
 
   @override
   void dispose() {
+    _syncDebounce?.cancel();
+    widget.transformController?.removeListener(_onTransformChanged);
+    _clearDecoded();
+    super.dispose();
+  }
+
+  void _clearDecoded() {
     for (final img in _decoded.values) {
       img.dispose();
     }
     _decoded.clear();
-    super.dispose();
+  }
+
+  void _onTransformChanged() {
+    if (_failed || !mounted) return;
+    _syncDebounce?.cancel();
+    _syncDebounce = Timer(const Duration(milliseconds: 60), _syncVisibleTiles);
+  }
+
+  void _syncVisibleTiles() {
+    if (_failed || !mounted || _tiles.isEmpty) return;
+    final ctrl = widget.transformController;
+    final keep = (ctrl != null && !widget.viewportSize.isEmpty)
+        ? visibleTilesForTransform(
+            tiles: _tiles,
+            imageWidth: widget.width,
+            imageHeight: widget.height,
+            viewportSize: widget.viewportSize,
+            transform: ctrl.value,
+          )
+        : {for (final t in _tiles) t.index};
+
+    // 只在已解码切片数超过缓存上限时淘汰离屏切片，避免小幅回滚反复重解。
+    if (_decoded.length > widget.maxCachedTiles) {
+      final drop = [for (final k in _decoded.keys) if (!keep.contains(k)) k];
+      for (final k in drop) {
+        _decoded.remove(k)?.dispose();
+      }
+    }
+
+    _queue.removeWhere((i) => !keep.contains(i));
+    final ordered = keep.toList()..sort();
+    for (final idx in ordered) {
+      if (_decoded.containsKey(idx) ||
+          _loading.contains(idx) ||
+          _queue.contains(idx)) {
+        continue;
+      }
+      _queue.add(idx);
+    }
+    _pumpQueue();
+  }
+
+  void _pumpQueue() {
+    while (!_failed &&
+        mounted &&
+        _loading.length < widget.maxConcurrentLoads &&
+        _queue.isNotEmpty) {
+      final next = _queue.removeAt(0);
+      unawaited(_loadTile(next));
+    }
   }
 
   Future<void> _loadTile(int index) async {
@@ -171,24 +313,27 @@ class _TiledLongImageViewState extends State<TiledLongImageView> {
       return;
     }
     final slice = _tiles[index];
+    final path = widget.filePath;
     final bytes = await NativeImageTiler.decodeRegion(
-      filePath: widget.filePath,
+      filePath: path,
       left: 0,
       top: slice.top,
       width: slice.width,
       height: slice.height,
     );
     _loading.remove(index);
-    if (!mounted) return;
+    if (!mounted || path != widget.filePath) return;
     if (bytes == null || bytes.isEmpty) {
-      setState(() => _failed = true);
+      _failed = true;
+      _queue.clear();
+      setState(() {});
       return;
     }
     try {
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       codec.dispose();
-      if (!mounted) {
+      if (!mounted || path != widget.filePath) {
         frame.image.dispose();
         return;
       }
@@ -197,62 +342,44 @@ class _TiledLongImageViewState extends State<TiledLongImageView> {
         _decoded[index] = frame.image;
       });
     } on Object {
-      if (mounted) setState(() => _failed = true);
-    }
-  }
-
-  void _evictOutside(Set<int> keep) {
-    final drop = [for (final k in _decoded.keys) if (!keep.contains(k)) k];
-    for (final k in drop) {
-      _decoded.remove(k)?.dispose();
+      if (mounted) {
+        _failed = true;
+        _queue.clear();
+        setState(() {});
+      }
+    } finally {
+      _pumpQueue();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     if (_failed || _tiles.isEmpty) return widget.fallback;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final renderW = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : widget.width.toDouble();
-        final scale = renderW / widget.width;
-        return NotificationListener<ScrollNotification>(
-          onNotification: (n) {
-            final topPx = (n.metrics.pixels / scale).clamp(0.0, widget.height.toDouble());
-            final bottomPx = ((n.metrics.pixels + n.metrics.viewportDimension) / scale)
-                .clamp(0.0, widget.height.toDouble());
-            final keep = visibleTileIndices(
-              tiles: _tiles,
-              visibleTop: topPx,
-              visibleBottom: bottomPx,
-            );
-            _evictOutside(keep);
-            for (final i in keep) {
-              unawaited(_loadTile(i));
-            }
-            return false;
-          },
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final slice in _tiles)
-                  SizedBox(
-                    width: renderW,
-                    height: slice.height * scale,
-                    child: _decoded.containsKey(slice.index)
-                        ? RawImage(
-                            image: _decoded[slice.index],
-                            fit: BoxFit.fill,
-                          )
-                        : const ColoredBox(color: Color(0xFF141414)),
-                  ),
-              ],
-            ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // 底层始终保留完整的 fallback 画面，杜绝任何切片未完成时露出的灰/黑块。
+        widget.fallback,
+        IgnorePointer(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final slice in _tiles)
+                Expanded(
+                  flex: slice.height,
+                  child: _decoded[slice.index] != null
+                      ? RawImage(
+                          image: _decoded[slice.index],
+                          fit: BoxFit.fill,
+                          width: double.infinity,
+                          height: double.infinity,
+                        )
+                      : const SizedBox.expand(),
+                ),
+            ],
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 }
