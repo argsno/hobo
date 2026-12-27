@@ -11,6 +11,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../../data/image_disk_cache.dart';
 import '../../data/media_saver.dart';
 import '../../data/models.dart';
+import '../../data/png_stream_encoder.dart';
 import '../../data/system_share.dart';
 import '../routes.dart';
 import '../theme.dart' show formatCount;
@@ -48,12 +49,52 @@ class LongImagePage extends StatefulWidget {
 
   final Status status;
 
-  /// 计算安全导出倍率：目标宽度约 1080px，同时限制总像素高不超过 12000px，避免超长图触发显存 OOM。
-  static double safePixelRatioFor(Size logicalSize) {
-    if (logicalSize.isEmpty) return 2.5;
-    final byWidth = 1080.0 / logicalSize.width;
-    final byHeight = 12000.0 / logicalSize.height;
-    return math.min(3.0, math.min(byWidth, byHeight)).clamp(0.4, 3.0);
+  /// 导出目标宽度（像素）：固定 1080，和微博官方长图一致。
+  static const int exportTargetWidth = 1080;
+
+  /// 每条导出条带的像素高度。一次只把这么高的一块海报栅格化，超长图也不会
+  /// 把整张位图同时塞进显存/内存。
+  static const int exportBandPixelHeight = 2048;
+
+  /// 导出倍率只按宽度定，不再因为海报很长而整体降采样。
+  ///
+  /// 以前用「总像素高不超过 12000」兜底，九图竖排之类的超长海报会被压到
+  /// 0.4~2 倍、宽度只剩几百像素，文字和配图全糊。现在分条带流式编码，
+  /// 高度不再影响清晰度：328dp 宽的手机约 3.29 倍、420dp 宽的平板约
+  /// 2.57 倍，最终宽度都是 1080px。
+  static double exportPixelRatioFor(Size logicalSize) {
+    if (logicalSize.isEmpty) return 1.0;
+    return (exportTargetWidth / logicalSize.width).clamp(1.0, 4.0);
+  }
+
+  /// 把逻辑尺寸为 [logicalSize] 的海报切成 [bandPixelHeight] 高的条带。
+  ///
+  /// 返回每条的逻辑坐标 `top/bottom` 和像素行数 `pixelRows`；最后一条贴到
+  /// 海报底边，所有条带的 `pixelRows` 之和就是最终 PNG 的像素高度。
+  static List<({double top, double bottom, int pixelRows})> exportBandsFor(
+    Size logicalSize,
+    double pixelRatio, {
+    int bandPixelHeight = exportBandPixelHeight,
+  }) {
+    if (logicalSize.isEmpty ||
+        pixelRatio <= 0 ||
+        bandPixelHeight <= 0 ||
+        !logicalSize.width.isFinite ||
+        !logicalSize.height.isFinite) {
+      return const [];
+    }
+    final totalRows = (logicalSize.height * pixelRatio).ceil();
+    final bands = <({double top, double bottom, int pixelRows})>[];
+    for (var top = 0; top < totalRows; top += bandPixelHeight) {
+      final bottom = math.min(totalRows, top + bandPixelHeight);
+      final isLast = bottom >= totalRows;
+      bands.add((
+        top: top / pixelRatio,
+        bottom: isLast ? logicalSize.height : bottom / pixelRatio,
+        pixelRows: bottom - top,
+      ));
+    }
+    return bands;
   }
 
   @override
@@ -68,6 +109,7 @@ class _LongImagePageState extends State<LongImagePage> {
   bool _showStats = true;
   bool _saving = false;
   bool _sharing = false;
+  double _renderProgress = 0;
 
   Future<void> _precachePosterImages() async {
     final urls = <String>{
@@ -90,30 +132,62 @@ class _LongImagePageState extends State<LongImagePage> {
     ]);
   }
 
-  Future<Uint8List> _renderPosterBytes() async {
+  Future<Uint8List> _renderPosterBytes({
+    void Function(double progress)? onProgress,
+  }) async {
     await _precachePosterImages();
     await WidgetsBinding.instance.endOfFrame;
     final boundary =
-        _captureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+        _captureKey.currentContext?.findRenderObject()
+            as _RenderPosterCaptureBoundary?;
     if (boundary == null) {
       throw Exception('长图渲染节点未就绪，请稍后再试');
     }
-    final ratio = LongImagePage.safePixelRatioFor(boundary.size);
-    final image = await boundary.toImage(pixelRatio: ratio);
-    try {
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (data == null) throw Exception('编码 PNG 失败');
-      return data.buffer.asUint8List();
-    } finally {
-      image.dispose();
+    final size = boundary.size;
+    final ratio = LongImagePage.exportPixelRatioFor(size);
+    final widthPx = (size.width * ratio).ceil();
+    final bands = LongImagePage.exportBandsFor(size, ratio);
+    if (bands.isEmpty) throw Exception('海报尺寸异常，无法生成长图');
+    final totalRows = bands.fold<int>(0, (sum, band) => sum + band.pixelRows);
+    final encoder = PngStreamEncoder(width: widthPx, height: totalRows);
+    for (var i = 0; i < bands.length; i++) {
+      if (!mounted) throw StateError('页面已关闭，已取消生成长图');
+      final band = bands[i];
+      final image = await boundary.capture(
+        Rect.fromLTRB(0, band.top, size.width, band.bottom),
+        pixelRatio: ratio,
+      );
+      try {
+        if (image.width != widthPx) {
+          throw Exception('长图分块宽度异常：${image.width} ≠ $widthPx');
+        }
+        final data = await image.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        );
+        if (data == null) throw Exception('读取长图像素失败');
+        encoder.addRgbaRows(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          rowCount: band.pixelRows,
+        );
+      } finally {
+        image.dispose();
+      }
+      onProgress?.call((i + 1) / bands.length);
+      // 超长海报要连续栅格化很多条：每条之间让出事件循环，进度能刷新、
+      // 返回键也能及时响应。
+      await Future<void>.delayed(Duration.zero);
     }
+    return encoder.finish();
   }
 
   Future<void> _save() async {
     if (_saving || _sharing) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _renderProgress = 0;
+    });
     try {
-      final bytes = await _renderPosterBytes();
+      final bytes = await _renderPosterBytes(onProgress: _setRenderProgress);
       await MediaSaver.saveImageBytes(
         bytes,
         namePrefix: 'hobo_weibo_${widget.status.id}',
@@ -125,15 +199,23 @@ class _LongImagePageState extends State<LongImagePage> {
       if (!mounted) return;
       showHoboToast(context, '生成长图失败：$e', level: BannerLevel.error);
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _renderProgress = 0;
+        });
+      }
     }
   }
 
   Future<void> _share() async {
     if (_saving || _sharing) return;
-    setState(() => _sharing = true);
+    setState(() {
+      _sharing = true;
+      _renderProgress = 0;
+    });
     try {
-      final bytes = await _renderPosterBytes();
+      final bytes = await _renderPosterBytes(onProgress: _setRenderProgress);
       final statusUrl = widget.status.id.isNotEmpty
           ? 'https://m.weibo.cn/detail/${widget.status.id}'
           : '';
@@ -151,8 +233,20 @@ class _LongImagePageState extends State<LongImagePage> {
       if (!mounted) return;
       showHoboToast(context, '分享长图失败：$e', level: BannerLevel.error);
     } finally {
-      if (mounted) setState(() => _sharing = false);
+      if (mounted) {
+        setState(() {
+          _sharing = false;
+          _renderProgress = 0;
+        });
+      }
     }
+  }
+
+  void _setRenderProgress(double value) {
+    if (!mounted) return;
+    final next = value.clamp(0.0, 1.0);
+    if ((next - _renderProgress).abs() < 0.001) return;
+    setState(() => _renderProgress = next);
   }
 
   ({
@@ -206,6 +300,10 @@ class _LongImagePageState extends State<LongImagePage> {
     final scheme = context.colorScheme;
     final palette = _palette(context);
     final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final busy = _saving || _sharing;
+    final busyLabel = _renderProgress > 0
+        ? '正在生成 ${(_renderProgress * 100).round()}%'
+        : '正在保存…';
     final statusUrl = widget.status.id.isNotEmpty
         ? 'https://m.weibo.cn/detail/${widget.status.id}'
         : '';
@@ -222,14 +320,14 @@ class _LongImagePageState extends State<LongImagePage> {
           ),
         IconButton(
           tooltip: '分享长图',
-          onPressed: (_saving || _sharing) ? null : () => unawaited(_share()),
+          onPressed: busy ? null : () => unawaited(_share()),
           icon: _sharing
               ? const ActivityIndicator(size: 16)
               : const GlyphIcon(HoboGlyphs.share, size: 19),
         ),
         HoboBarAction(
-          label: _saving ? '生成中…' : '保存',
-          onPressed: (_saving || _sharing) ? null : () => unawaited(_save()),
+          label: busy ? '生成中…' : '保存',
+          onPressed: busy ? null : () => unawaited(_save()),
         ),
       ],
       body: Column(
@@ -258,7 +356,7 @@ class _LongImagePageState extends State<LongImagePage> {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(14),
-                      child: RepaintBoundary(
+                      child: _PosterCaptureBoundary(
                         key: _captureKey,
                         child: _PosterCanvas(
                           status: widget.status,
@@ -336,7 +434,7 @@ class _LongImagePageState extends State<LongImagePage> {
                         horizontal: 18,
                         vertical: 9,
                       ),
-                      onPressed: _saving ? null : () => unawaited(_save()),
+                      onPressed: busy ? null : () => unawaited(_save()),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -355,7 +453,7 @@ class _LongImagePageState extends State<LongImagePage> {
                             const SizedBox(width: 6),
                           ],
                           Text(
-                            _saving ? '正在保存…' : '保存长图',
+                            busy ? busyLabel : '保存长图',
                             style: AppTextStyle.footnote
                                 .of(context, emphasized: true)
                                 .copyWith(color: scheme.onPrimary),
@@ -808,5 +906,26 @@ class _OptionChip extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 海报的 RepaintBoundary，额外暴露「只栅格化其中一条」的能力。
+class _PosterCaptureBoundary extends SingleChildRenderObjectWidget {
+  const _PosterCaptureBoundary({super.key, super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderPosterCaptureBoundary();
+}
+
+class _RenderPosterCaptureBoundary extends RenderRepaintBoundary {
+  /// 只把 [bounds]（海报本地坐标）这一块栅格化。
+  ///
+  /// 返回图像的像素尺寸是 `ceil(bounds.width * pixelRatio)` ×
+  /// `ceil(bounds.height * pixelRatio)`；[bounds] 可以超出当前滚动视口，
+  /// RepaintBoundary 自己的图层里保存着整张海报。
+  Future<ui.Image> capture(Rect bounds, {required double pixelRatio}) {
+    final offsetLayer = layer! as OffsetLayer;
+    return offsetLayer.toImage(bounds, pixelRatio: pixelRatio);
   }
 }

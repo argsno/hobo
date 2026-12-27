@@ -387,12 +387,17 @@ void main() {
   });
 
   group('超长正文折叠与生成长图', () {
-    test('安全导出倍率限制最大像素高 ≤ 12000', () {
-      final normalRatio = LongImagePage.safePixelRatioFor(const Size(400, 900));
+    test('导出倍率只按宽度定，超长海报不再降采样', () {
+      final normalRatio = LongImagePage.exportPixelRatioFor(
+        const Size(400, 900),
+      );
       expect(normalRatio, closeTo(2.7, 0.01));
 
-      final tallRatio = LongImagePage.safePixelRatioFor(const Size(400, 15000));
-      expect(15000 * tallRatio, lessThanOrEqualTo(12000.5));
+      final tallRatio = LongImagePage.exportPixelRatioFor(
+        const Size(400, 15000),
+      );
+      expect(tallRatio, closeTo(normalRatio, 0.0001));
+      expect((400 * tallRatio).ceil(), LongImagePage.exportTargetWidth);
     });
 
     testWidgets('列表超长正文出现「展开全文」并可切换为「收起」', (tester) async {

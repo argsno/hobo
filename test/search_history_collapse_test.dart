@@ -13,6 +13,7 @@ import 'package:hobo/ui/localizations.dart';
 import 'package:hobo/ui/pages/search_page.dart';
 import 'package:hobo/ui/theme.dart';
 import 'package:hobo/ui/widgets/common.dart';
+import 'package:hobo/ui/widgets/pager.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,7 +29,24 @@ class _FakeSearchRepo extends Repo {
   Future<List<HotItem>> hot({
     HotBoard board = HotBoard.realtime,
     bool force = false,
-  }) async => const [];
+  }) async => const [
+    HotItem(title: '测试热搜一号', rank: 1),
+    HotItem(title: '测试热搜二号', rank: 2),
+  ];
+
+  @override
+  Future<FeedPage> discoverFeed(
+    DiscoverChannel channel, {
+    String? sinceId,
+    bool force = false,
+  }) async => FeedPage([
+    Status.from({
+      'id': 'disc-1',
+      'mid': 'disc-1',
+      'text': '推荐博文一号',
+      'user': {'id': 'u1', 'screen_name': '推荐博主'},
+    })!,
+  ], null);
 
   @override
   Future<List<User>> warmFollowedUsers({bool force = false}) async => const [];
@@ -59,7 +77,13 @@ void main() {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    Size size = const Size(412, 915),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -87,38 +111,84 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('搜索历史默认只露前 5 条，可展开/收起，清空后收起状态复位', (tester) async {
+  HoboPager pagerOf(WidgetTester tester) =>
+      tester.widget<HoboPager>(find.byType(HoboPager));
+
+  testWidgets('搜索历史整段可折叠，清空后连标题一起消失', (tester) async {
     await pumpPage(tester);
-    expect(find.byType(HoboRemovableChip), findsNWidgets(5));
-    expect(find.text('展开'), findsOneWidget);
-    expect(find.text('收起'), findsNothing);
-
-    await tester.tap(find.text('展开'));
-    await tester.pump();
     expect(find.byType(HoboRemovableChip), findsNWidgets(8));
-    expect(find.text('收起'), findsOneWidget);
-    expect(find.text('展开'), findsNothing);
+    expect(find.text('搜索历史'), findsOneWidget);
+    expect(find.text('清空'), findsOneWidget);
 
-    await tester.tap(find.text('收起'));
-    await tester.pump();
-    expect(find.byType(HoboRemovableChip), findsNWidgets(5));
-    expect(find.text('展开'), findsOneWidget);
+    await tester.tap(find.text('搜索历史'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HoboRemovableChip), findsNothing);
+    // 折叠后仍保留标题与清空入口，再点一下能展开。
+    expect(find.text('搜索历史'), findsOneWidget);
+    expect(find.text('清空'), findsOneWidget);
 
-    await tester.tap(find.text('展开'));
-    await tester.pump();
+    await tester.tap(find.text('搜索历史'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HoboRemovableChip), findsNWidgets(8));
+
     await tester.tap(find.text('清空'));
     await tester.pump();
     expect(find.byType(HoboRemovableChip), findsNothing);
-    expect(find.text('展开'), findsNothing);
-    expect(find.text('收起'), findsNothing);
+    expect(find.text('搜索历史'), findsNothing);
+    expect(find.text('清空'), findsNothing);
   });
 
-  testWidgets('不足 6 条历史时不出现展开按钮', (tester) async {
-    for (var i = 0; i < 3; i++) {
-      settings.removeSearchHistory('搜索词$i');
-    }
+  testWidgets('热搜与推荐博文用胶囊分成两页，可点可横滑', (tester) async {
     await pumpPage(tester);
-    expect(find.byType(HoboRemovableChip), findsNWidgets(5));
-    expect(find.text('展开'), findsNothing);
+    expect(find.text('热搜'), findsOneWidget);
+    expect(find.text('推荐博文'), findsOneWidget);
+    expect(pagerOf(tester).children.length, 2);
+    expect(pagerOf(tester).index, 0);
+    expect(find.text('1. 测试热搜一号'), findsOneWidget);
+
+    await tester.tap(find.text('推荐博文'));
+    await tester.pumpAndSettle();
+    expect(pagerOf(tester).index, 1);
+    expect(pagerOf(tester).controller.page, closeTo(1, 0.01));
+
+    await tester.tap(find.text('热搜'));
+    await tester.pumpAndSettle();
+    expect(pagerOf(tester).index, 0);
+    expect(pagerOf(tester).controller.page, closeTo(0, 0.01));
+
+    await tester.fling(
+      find.byType(HoboPager),
+      const Offset(-320, 0),
+      1200,
+    );
+    await tester.pumpAndSettle();
+    expect(pagerOf(tester).index, 1);
+  });
+
+  testWidgets('推荐博文页展示频道胶囊与博文卡片', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(find.text('推荐博文'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('推荐博文一号'), findsOneWidget);
+    // 频道胶囊仍在页面顶部，可切换。
+    expect(find.text('热门'), findsOneWidget);
+    expect(find.text('科技'), findsOneWidget);
+    expect(find.byTooltip('刷新推荐'), findsOneWidget);
+  });
+
+  testWidgets('四个标准视口下历史展开 + 双胶囊分页不溢出', (tester) async {
+    for (final size in const [
+      Size(412, 915),
+      Size(915, 412),
+      Size(800, 1280),
+      Size(1280, 800),
+    ]) {
+      await pumpPage(tester, size: size);
+      expect(tester.takeException(), isNull, reason: '发现页 @ $size');
+      expect(find.text('热搜'), findsOneWidget);
+      expect(find.text('推荐博文'), findsOneWidget);
+      expect(find.byType(HoboRemovableChip), findsNWidgets(8));
+    }
   });
 }

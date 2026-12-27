@@ -78,23 +78,21 @@ void main() {
   });
 
   group('formatImageProgress', () {
-    test('formats percent and sizes when total is known', () {
-      expect(
-        formatImageProgress(1024 * 1024, 2 * 1024 * 1024),
-        '50% · 1.0 MB / 2.0 MB',
-      );
-      expect(formatImageProgress(512 * 1024, 1024 * 1024), '50% · 512 KB / 1.0 MB');
-      expect(formatImageProgress(300, 600), '50% · 300 B / 600 B');
+    test('only shows percent when total is known', () {
+      expect(formatImageProgress(1024 * 1024, 2 * 1024 * 1024), '50%');
+      expect(formatImageProgress(512 * 1024, 1024 * 1024), '50%');
+      expect(formatImageProgress(300, 600), '50%');
     });
 
-    test('formats loaded bytes only when total is unknown', () {
-      expect(formatImageProgress(1536 * 1024, null), '1.5 MB');
-      expect(formatImageProgress(2048, 0), '2 KB');
+    test('never shows loaded / total file sizes when total is unknown', () {
+      expect(formatImageProgress(1536 * 1024, null), '');
+      expect(formatImageProgress(2048, 0), '');
     });
 
     test('returns empty string when nothing loaded and no total', () {
       expect(formatImageProgress(0, null), '');
       expect(formatImageProgress(0, 0), '');
+      expect(formatImageProgress(-10, 100), '0%');
     });
   });
 

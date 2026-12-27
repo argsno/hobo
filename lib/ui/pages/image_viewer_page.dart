@@ -44,21 +44,16 @@ enum _LiveState { idle, loading, ready, failed }
 /// 一旦检测到第二根手指就把单指手势让给缩放。
 enum _ViewerDragMode { none, dismiss, paging }
 
-/// 格式化看图原图下载进度（如 `68% · 2.1 / 3.1 MB` 或未知总长时的 `1.4 MB`）。
+/// 格式化看图原图下载进度（如 `68%`）。
+///
+/// 只显示百分比，不再显示已下载 / 总文件大小：切换图片时每张图都会重新加载，
+/// 大小数字闪一下很抢眼。总长未知（部分服务器不带 Content-Length）时返回空串，
+/// 只保留进度条 / 菊花。
 String formatImageProgress(int loaded, int? total) {
-  if (loaded <= 0 && (total == null || total <= 0)) return '';
-  String fmt(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
+  if (total == null || total <= 0) return '';
   final safeLoaded = loaded < 0 ? 0 : loaded;
-  if (total != null && total > 0) {
-    final pct = (safeLoaded * 100 / total).clamp(0, 100).round();
-    return '$pct% · ${fmt(safeLoaded)} / ${fmt(total)}';
-  }
-  return fmt(safeLoaded);
+  final pct = (safeLoaded * 100 / total).clamp(0, 100).round();
+  return '$pct%';
 }
 
 /// 专用于看图页的半透明淡入路由：
