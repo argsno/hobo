@@ -26,11 +26,7 @@ enum FanTier {
 
 /// 铁粉 / 金粉 / 钻粉头衔标识（来自评论区 `comment_badge` 或 `user.fansIcon`）。
 class FanBadge {
-  const FanBadge({
-    required this.tier,
-    this.level = 0,
-    this.iconUrl = '',
-  });
+  const FanBadge({required this.tier, this.level = 0, this.iconUrl = ''});
 
   final FanTier tier;
 
@@ -56,8 +52,14 @@ class FanBadge {
 }
 
 final _fanTypeLevelPattern = RegExp(r'^(\d+)_(\d+)$');
-final _bigFanUrlPattern = RegExp(r'bigfan(\d+)(?:_(\d+))?', caseSensitive: false);
-final _loyalFansUrlPattern = RegExp(r'loyal_fans[_-]?(\d+)', caseSensitive: false);
+final _bigFanUrlPattern = RegExp(
+  r'bigfan(\d+)(?:_(\d+))?',
+  caseSensitive: false,
+);
+final _loyalFansUrlPattern = RegExp(
+  r'loyal_fans[_-]?(\d+)',
+  caseSensitive: false,
+);
 final _digitsPattern = RegExp(r'(\d+)');
 
 FanTier? _fanTierOf(int code) => switch (code) {
@@ -107,16 +109,31 @@ FanBadge? _parseFanTierAndLevel({
   }
   final cleanName = name.trim();
   if (cleanName.contains('钻粉')) {
-    final level = int.tryParse(_digitsPattern.firstMatch(cleanName)?[1] ?? '') ?? 0;
-    return FanBadge(tier: FanTier.diamond, level: level.clamp(0, 20), iconUrl: iconUrl);
+    final level =
+        int.tryParse(_digitsPattern.firstMatch(cleanName)?[1] ?? '') ?? 0;
+    return FanBadge(
+      tier: FanTier.diamond,
+      level: level.clamp(0, 20),
+      iconUrl: iconUrl,
+    );
   }
   if (cleanName.contains('金粉')) {
-    final level = int.tryParse(_digitsPattern.firstMatch(cleanName)?[1] ?? '') ?? 0;
-    return FanBadge(tier: FanTier.gold, level: level.clamp(0, 20), iconUrl: iconUrl);
+    final level =
+        int.tryParse(_digitsPattern.firstMatch(cleanName)?[1] ?? '') ?? 0;
+    return FanBadge(
+      tier: FanTier.gold,
+      level: level.clamp(0, 20),
+      iconUrl: iconUrl,
+    );
   }
   if (cleanName.contains('铁粉') || cleanName.toLowerCase() == 'loyal_fans') {
-    final level = int.tryParse(_digitsPattern.firstMatch(cleanName)?[1] ?? '') ?? 0;
-    return FanBadge(tier: FanTier.iron, level: level.clamp(0, 20), iconUrl: iconUrl);
+    final level =
+        int.tryParse(_digitsPattern.firstMatch(cleanName)?[1] ?? '') ?? 0;
+    return FanBadge(
+      tier: FanTier.iron,
+      level: level.clamp(0, 20),
+      iconUrl: iconUrl,
+    );
   }
   return null;
 }
@@ -363,7 +380,11 @@ String firstNonEmpty(List<String> values) {
 
 /// 追加去重：评论按页翻的时候，热门页之间本来就会重叠，按时间翻的列表还会
 /// 被新评论往下挤，同一个 id 会重复出现。返回真正新增了几条。
-int appendUnique<T>(List<T> target, Iterable<T> incoming, String Function(T) keyOf) {
+int appendUnique<T>(
+  List<T> target,
+  Iterable<T> incoming,
+  String Function(T) keyOf,
+) {
   final seen = target.map(keyOf).toSet();
   var added = 0;
   for (final item in incoming) {
@@ -470,11 +491,7 @@ class Pic {
 String gifVideoUrlOf(Map<String, dynamic> pic) {
   final type = pic.str('type').toLowerCase();
   final raw = normalizeMediaUrl(
-    firstNonEmpty([
-      pic.str('videoSrc'),
-      pic.str('video'),
-      pic.str('video_hd'),
-    ]),
+    firstNonEmpty([pic.str('videoSrc'), pic.str('video'), pic.str('video_hd')]),
   );
   if (raw.isEmpty) return '';
   if (type == 'gif' || type == 'gifvideos' || raw.contains('label=gif_mp4')) {
@@ -722,8 +739,7 @@ VideoQuality? pickHighestVideoQuality(List<VideoQuality> qualities) {
   if (qualities.isEmpty) return null;
   final fresh = qualities.where((q) => !isMediaUrlExpired(q.url)).toList();
   final pool = fresh.isNotEmpty ? fresh : qualities;
-  final ranked = [...pool]
-    ..sort((a, b) => compareVideoQualityDesc(a, b));
+  final ranked = [...pool]..sort((a, b) => compareVideoQualityDesc(a, b));
   return ranked.first;
 }
 
@@ -751,9 +767,8 @@ int compareVideoQualityDesc(VideoQuality a, VideoQuality b) {
   if (bySide != 0) return bySide;
   final byHeight = b.height.compareTo(a.height);
   if (byHeight != 0) return byHeight;
-  return _videoQualityLabelRank(b.label).compareTo(
-    _videoQualityLabelRank(a.label),
-  );
+  return _videoQualityLabelRank(b.label)
+      .compareTo(_videoQualityLabelRank(a.label));
 }
 
 /// 在当前视频可用清晰度中挑选最匹配用户记忆偏好的那一档。
@@ -767,7 +782,9 @@ int compareVideoQualityDesc(VideoQuality a, VideoQuality b) {
 VideoQuality? selectPreferredVideoQuality(VideoInfo video, String pref) {
   final clean = pref.trim();
   if (video.qualities.isEmpty) return video.current;
-  if (clean.isEmpty) return pickHighestVideoQuality(video.qualities) ?? video.current;
+  if (clean.isEmpty) {
+    return pickHighestVideoQuality(video.qualities) ?? video.current;
+  }
   for (final q in video.qualities) {
     if (videoQualityPrefKey(q) == clean || q.label.trim() == clean) return q;
   }
@@ -984,11 +1001,7 @@ class WebCardInfo {
 
 /// 详情页点赞列表单项。
 class AttitudeItem {
-  const AttitudeItem({
-    required this.id,
-    this.user,
-    this.createdAt = '',
-  });
+  const AttitudeItem({required this.id, this.user, this.createdAt = ''});
 
   final String id;
   final User? user;
@@ -1204,18 +1217,16 @@ String defaultVisibilityLabel(int type, [String hint = '']) {
 StatusVisibility? parseStatusVisibility(Map<String, dynamic> o) {
   final visObj = o.obj('visible');
   final rawTitle = (o.obj('title')?.str('text') ?? '').trim();
-  final visibilityTitle =
-      rawTitle.isNotEmpty && _isVisibilityTitle(rawTitle) ? rawTitle : '';
+  final visibilityTitle = rawTitle.isNotEmpty && _isVisibilityTitle(rawTitle)
+      ? rawTitle
+      : '';
 
   if (visObj == null) {
     if (visibilityTitle.isEmpty) return null;
     return switch (visibilityTitle) {
       '公开' => const StatusVisibility(type: 0, label: '公开'),
       '仅自己可见' || '私密' => const StatusVisibility(type: 1, label: '仅自己可见'),
-      '仅好友可见' || '好友圈' => StatusVisibility(
-        type: 6,
-        label: visibilityTitle,
-      ),
+      '仅好友可见' || '好友圈' => StatusVisibility(type: 6, label: visibilityTitle),
       _ => StatusVisibility(type: -1, label: visibilityTitle),
     };
   }
@@ -1590,7 +1601,8 @@ class Status {
           },
       ],
       if (pageInfo.isNotEmpty) 'page_info': pageInfo,
-      if (media.isNotEmpty) 'hobo_media': [for (final item in media) _mediaToJson(item)],
+      if (media.isNotEmpty)
+        'hobo_media': [for (final item in media) _mediaToJson(item)],
       if (retweeted != null) 'retweeted_status': retweeted!.toJson(),
       'reposts_count': reposts,
       'comments_count': comments,
@@ -1783,17 +1795,22 @@ LiveCardInfo? _parseLiveCard(Map<String, dynamic>? page) {
   ]);
   final media = page.obj('media_info');
   final liveStatus = media?.intOf('live_status') ?? -1;
-  final isLive = liveStatus == 1 ||
+  final isLive =
+      liveStatus == 1 ||
       (!page.str('content2').contains('回放') &&
           !page.str('tips').contains('回放'));
-  final rawUrl = firstNonEmpty([page.str('page_url'), media?.str('h5_url') ?? '']);
+  final rawUrl = firstNonEmpty([
+    page.str('page_url'),
+    media?.str('h5_url') ?? '',
+  ]);
   final url = normalizeMediaUrl(unwrapSinaUrl(rawUrl) ?? rawUrl);
   return LiveCardInfo(
     title: title.isEmpty ? '微博直播' : title,
     cover: _pagePicUrl(page),
     url: url,
     statusLabel: isLive ? '直播中' : '回放',
-    viewerCount: media?.count('online_users_number', page.count('play_count')) ??
+    viewerCount:
+        media?.count('online_users_number', page.count('play_count')) ??
         page.count('play_count'),
     isLive: isLive,
   );
@@ -1895,7 +1912,9 @@ VideoInfo? _pageVideo(
     page.obj('page_pic')?.str('scheme') ?? '',
   ]);
   final pageUrl = unwrapSinaUrl(pageUrlRaw) ?? pageUrlRaw;
-  final resolvedTarget = normalizeMediaUrl(resolveWeiboLink(pageUrl) ?? pageUrl);
+  final resolvedTarget = normalizeMediaUrl(
+    resolveWeiboLink(pageUrl) ?? pageUrl,
+  );
   if (!isVideoLink(resolvedTarget)) return null;
   return VideoInfo(
     title: firstNonEmpty([page.str('page_title'), page.str('content1')]),
@@ -1916,7 +1935,9 @@ VideoInfo? _videoFromPayload(
 }) {
   final mediaInfo = payload.obj('media_info');
   final urls = payload.obj('urls');
-  final playbackEntries = _parsePlaybackEntries(mediaInfo?.arr('playback_list'));
+  final playbackEntries = _parsePlaybackEntries(
+    mediaInfo?.arr('playback_list'),
+  );
   final directUrl = _pickDirectVideoUrl(mediaInfo, urls, playbackEntries);
   final fallbackPageUrl = firstNonEmpty([
     mediaInfo?.str('h5_url') ?? '',
@@ -2168,7 +2189,8 @@ List<StatusMedia>? _mediaFromCache(Map<String, dynamic> o) {
             duration: Duration(seconds: item.intOf('duration')),
             index: item.intOf('index'),
             qualities: [
-              for (final rawQuality in item.arr('qualities') ?? const <dynamic>[])
+              for (final rawQuality
+                  in item.arr('qualities') ?? const <dynamic>[])
                 if (jObj(rawQuality) != null)
                   VideoQuality(
                     label: jObj(rawQuality)!.str('label'),
@@ -2449,7 +2471,9 @@ String _pickDirectVideoUrl(
     final legacyExp = mediaUrlExpiresAt(firstLegacyNormalized);
     final playbackExp = mediaUrlExpiresAt(preferred.quality.url);
     final playbackIsFresher =
-        legacyExp != null && playbackExp != null && playbackExp > legacyExp + 60;
+        legacyExp != null &&
+        playbackExp != null &&
+        playbackExp > legacyExp + 60;
     final legacyPath = _mediaPathKey(firstLegacyNormalized);
     final coveredByPlayback = playbackEntries.any(
       (e) => _mediaPathKey(e.quality.url) == legacyPath,
@@ -2772,16 +2796,14 @@ class Comment {
       } else if (depth == 0) {
         final replyText = o.str('reply_text').trim();
         if (replyText.isNotEmpty) {
-          reply = Comment(
-            id: o.str('reply_id'),
-            textHtml: replyText,
-          );
+          reply = Comment(id: o.str('reply_id'), textHtml: replyText);
         }
       }
     }
     final user = User.from(o.obj('user'));
     final rawBadges = o.arr('comment_badge');
-    final fanBadge = parseFanBadgeFromCommentBadges(rawBadges) ?? user?.fanBadge;
+    final fanBadge =
+        parseFanBadgeFromCommentBadges(rawBadges) ?? user?.fanBadge;
     bool hasBadgeKeyword(String kw) {
       if (rawBadges == null) return false;
       for (final item in rawBadges) {
@@ -2958,7 +2980,12 @@ List<AlbumSection> groupAlbumPhotos(Iterable<AlbumPhoto> photos) {
 enum CommentSort { hot, time }
 
 class CommentPage {
-  const CommentPage(this.items, this.maxId, this.maxIdType, [this.nextPage = 0]);
+  const CommentPage(
+    this.items,
+    this.maxId,
+    this.maxIdType, [
+    this.nextPage = 0,
+  ]);
 
   final List<Comment> items;
   final String maxId;
@@ -2993,8 +3020,7 @@ enum HotBoard {
   final String label;
   final String filterType;
 
-  String get singleTitle =>
-      label.endsWith('热搜') ? label : '$label热搜';
+  String get singleTitle => label.endsWith('热搜') ? label : '$label热搜';
 
   static HotBoard? fromFilterType(String key) {
     for (final board in values) {
@@ -3277,9 +3303,8 @@ class ChatMessage {
     final attachment = o.obj('attachment');
     final original = attachment?.obj('original_image');
     final fromUser = o.obj('from_user');
-    final rawCard = o.obj('content_template') ??
-        attachment?.obj('card') ??
-        o.obj('card');
+    final rawCard =
+        o.obj('content_template') ?? attachment?.obj('card') ?? o.obj('card');
     final cardUrl = firstNonEmpty([
       rawCard?.str('url') ?? '',
       rawCard?.str('scheme') ?? '',
@@ -3550,6 +3575,7 @@ class Session {
     required this.uid,
     required this.savedAt,
     this.heartbeatAt = 0,
+    this.renewedAt = 0,
     this.gsid = '',
     this.gsidAt = 0,
     this.accessToken = '',
@@ -3568,6 +3594,9 @@ class Session {
   /// 不能复用 [savedAt]：`_T_WM` / `XSRF-TOKEN` 这类短期 cookie 每次响应都在变，
   /// [savedAt] 会跟着刷新，但网页心跳本身可能已经很久没跑过了。
   final int heartbeatAt;
+
+  /// 上次用长期凭证 ALC 成功换发 Cookie 的时间（毫秒时间戳）。
+  final int renewedAt;
   final String gsid;
   final int gsidAt;
   final String accessToken;
@@ -3583,12 +3612,14 @@ class Session {
     String? cookie,
     Map<String, String>? cookies,
     int? heartbeatAt,
+    int? renewedAt,
   }) {
     return Session(
       cookie: cookie ?? this.cookie,
       uid: uid,
       savedAt: savedAt,
       heartbeatAt: heartbeatAt ?? this.heartbeatAt,
+      renewedAt: renewedAt ?? this.renewedAt,
       gsid: gsid,
       gsidAt: gsidAt,
       accessToken: accessToken,
@@ -3620,7 +3651,10 @@ bool _shouldSkipPromoted(Map<String, dynamic> o, String? allowPromotedUid) {
   if (!isPromotedStatus(o)) return false;
   if (allowPromotedUid == null || allowPromotedUid.isEmpty) return true;
   final user = o.obj('user');
-  final authorId = firstNonEmpty([user?.str('idstr') ?? '', user?.str('id') ?? '']);
+  final authorId = firstNonEmpty([
+    user?.str('idstr') ?? '',
+    user?.str('id') ?? '',
+  ]);
   // 博主主页里博主自己发的商业/粉丝头条博也会带推广 mark，本人主页不该隐藏。
   return authorId != allowPromotedUid;
 }
@@ -4034,9 +4068,8 @@ DateTime? _parseRelativeWeiboDate(String text) {
     );
   }
 
-  final monthDay = RegExp(
-    r'^(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?$',
-  ).firstMatch(text);
+  final monthDay = RegExp(r'^(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?$')
+      .firstMatch(text);
   if (monthDay != null) {
     final month = int.parse(monthDay[1]!);
     final dayOfMonth = int.parse(monthDay[2]!);
@@ -4192,10 +4225,8 @@ WebCardInfo? _parseWebCard(Map<String, dynamic>? page) {
     page.str('content1'),
   ]).trim();
   if (title.isEmpty) return null;
-  final summary = firstNonEmpty([
-    page.str('content2'),
-    page.str('content3'),
-  ]).trim();
+  final summary = firstNonEmpty([page.str('content2'), page.str('content3')])
+      .trim();
   final host = Uri.tryParse(resolved)?.host ?? '';
   return WebCardInfo(
     title: title,
@@ -4259,7 +4290,9 @@ List<SuperTopicBadge> _parseSuperTopics(
         .replaceAll('\u00a0', ' ')
         .trim();
     if (cid == null || title.isEmpty || !seen.add(cid)) return;
-    out.add(SuperTopicBadge(containerId: cid, title: title, url: rawUrl.trim()));
+    out.add(
+      SuperTopicBadge(containerId: cid, title: title, url: rawUrl.trim()),
+    );
   }
 
   final cached = o.arr('hobo_super_topics');
@@ -4315,10 +4348,8 @@ List<SuperTopicBadge> _parseSuperTopics(
       final oid = tag.str('oid');
       final tagType = tag.intOf('tag_type');
       if (tagType == 1 || oid.contains('100101')) {
-        final name = firstNonEmpty([
-          tag.str('tag_name'),
-          tag.str('name'),
-        ]).trim();
+        final name = firstNonEmpty([tag.str('tag_name'), tag.str('name')])
+            .trim();
         if (name.isNotEmpty) {
           return (name: name, url: tag.str('tag_scheme').trim());
         }
@@ -4326,10 +4357,8 @@ List<SuperTopicBadge> _parseSuperTopics(
     }
   }
   if (page != null && page.str('type').toLowerCase() == 'place') {
-    final name = firstNonEmpty([
-      page.str('page_title'),
-      page.str('content1'),
-    ]).trim();
+    final name = firstNonEmpty([page.str('page_title'), page.str('content1')])
+        .trim();
     if (name.isNotEmpty) {
       return (name: name, url: page.str('page_url').trim());
     }
@@ -4355,10 +4384,7 @@ ArticleDetail? parseArticleDetail(
     data.str('html'),
     data.str('body'),
   ]).trim();
-  final title = firstNonEmpty([
-    data.str('title'),
-    fallbackTitle,
-  ]).trim();
+  final title = firstNonEmpty([data.str('title'), fallbackTitle]).trim();
   if (title.isEmpty && body.isEmpty) return null;
   final userObj = data.obj('userinfo') ?? data.obj('user');
   final rawCover = firstNonEmpty([

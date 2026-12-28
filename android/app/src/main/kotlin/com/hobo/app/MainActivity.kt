@@ -93,6 +93,10 @@ class MainActivity : FlutterActivity() {
         "https://m.weibo.cn" to ".weibo.cn",
         "https://weibo.com" to ".weibo.com",
         "https://passport.weibo.cn" to "passport.weibo.cn",
+        // 长期登录凭证 ALC / ALF 与 SUBP 所在域，漏读会导致无法静默续期。
+        "https://passport.weibo.com" to "passport.weibo.com",
+        "https://login.sina.com.cn" to "login.sina.com.cn",
+        "https://sina.com.cn" to ".sina.com.cn",
     )
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

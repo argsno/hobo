@@ -31,6 +31,7 @@ class FeedSnapshot {
     this.cursor,
     this.page = 1,
     this.atEnd = false,
+    this.pageStarts = const [],
   });
 
   final List<Status> items;
@@ -40,6 +41,9 @@ class FeedSnapshot {
   final String? cursor;
   final int page;
   final bool atEnd;
+
+  /// 切片内部各页的起始下标与页起始游标，供恢复后续页准确衔接。
+  final List<({int start, String? cursor})> pageStarts;
 }
 
 class Store {
@@ -138,21 +142,20 @@ class Store {
 
   // ---- 会话 ----
 
-  Session? session() {
+  Session? _sessionRecord() {
     final o = _readObject('session.json');
     if (o.isEmpty) return null;
     final cookies = _cookieMap(o['cookies']);
     var cookie = o['cookie']?.toString() ?? '';
     if (cookie.isEmpty) {
-      cookie = CookieVault.header(cookies, 'm.weibo.cn');
+      cookie = CookieVault.authHeader(cookies, 'm.weibo.cn');
     }
-    // 只有 SUB 在才算登录：服务端删掉 SUB 以后剩下的都是空壳。
-    if (!cookie.contains('SUB=')) return null;
     return Session(
       cookie: cookie,
       uid: o['uid']?.toString() ?? '',
       savedAt: _toInt(o['savedAt']),
       heartbeatAt: _toInt(o['heartbeatAt']),
+      renewedAt: _toInt(o['renewedAt']),
       gsid: o['gsid']?.toString() ?? '',
       gsidAt: _toInt(o['gsidAt']),
       accessToken: o['accessToken']?.toString() ?? '',
@@ -165,7 +168,17 @@ class Store {
     );
   }
 
-  void saveSession(String cookie, {
+  Session? session() {
+    final record = _sessionRecord();
+    if (record == null || !record.loggedIn) return null;
+    return record;
+  }
+
+  /// 即使 `SUB` 已缺失也返回原始记录：用来在启动时凭 `ALC` 静默恢复登录。
+  Session? sessionForRenewal() => _sessionRecord();
+
+  void saveSession(
+    String cookie, {
     String uid = '',
     Map<String, String>? cookies,
   }) {
@@ -177,6 +190,7 @@ class Store {
       'cookie': cookie,
       'uid': uid,
       'savedAt': DateTime.now().millisecondsSinceEpoch,
+      'renewedAt': DateTime.now().millisecondsSinceEpoch,
       'loginType': 1,
       'cookies': table,
     }, flush: true);
@@ -231,18 +245,16 @@ class Store {
     final o = _readObject('session.json');
     if (o.isEmpty) return;
     final merged = <String, String>{..._cookieMap(o['cookies']), ...cookies};
-    final header = CookieVault.header(merged, 'm.weibo.cn');
+    final header = CookieVault.authHeader(merged, 'm.weibo.cn');
     o['cookies'] = merged;
-    if (header.isNotEmpty) o['cookie'] = header;
+    // 用跨域回退后的头：单域 SUB 被删、别的域还有 SUB 时不能把 cookie 头清空；
+    // 所有域都没有 SUB 时写成空，store.session() 才会如实返回 null。
+    o['cookie'] = header;
     o['savedAt'] = DateTime.now().millisecondsSinceEpoch;
     _write('session.json', o, flush: true);
     final uid = o['uid']?.toString() ?? '';
     if (uid.isNotEmpty) {
-      updateAccountCookies(
-        uid,
-        merged,
-        cookie: header.isNotEmpty ? header : o['cookie']?.toString(),
-      );
+      updateAccountCookies(uid, merged, cookie: header);
     }
   }
 
@@ -258,6 +270,15 @@ class Store {
     _write('session.json', o);
   }
 
+  /// 记录一次成功的 ALC 静默续期。
+  void markSessionRenewed(String uid, int at) {
+    final o = _readObject('session.json');
+    if (o.isEmpty) return;
+    if (uid.isNotEmpty && (o['uid']?.toString() ?? '') != uid) return;
+    o['renewedAt'] = at;
+    _write('session.json', o, flush: true);
+  }
+
   void clearSession() {
     _cache['session.json'] = null;
     final file = _file('session.json');
@@ -270,7 +291,8 @@ class Store {
   String deviceId() {
     final saved = _readObject('device.json')['i']?.toString() ?? '';
     if (saved.isNotEmpty) return saved;
-    final suffix = 1000000000000 + (DateTime.now().microsecondsSinceEpoch % 8999999999999);
+    final suffix =
+        1000000000000 + (DateTime.now().microsecondsSinceEpoch % 8999999999999);
     final id = '86$suffix';
     _write('device.json', {'i': id});
     return id;
@@ -737,13 +759,13 @@ class Store {
   void addFavorites(List<Status> statuses) {
     if (statuses.isEmpty) return;
     final existing = _readArray('favorites.json');
-    final seen = <String>{
-      for (final o in existing) o['id']?.toString() ?? '',
-    };
+    final seen = <String>{for (final o in existing) o['id']?.toString() ?? ''};
     final out = <Map<String, dynamic>>[];
     for (final status in statuses) {
       if (status.id.isEmpty || !seen.add(status.id)) continue;
-      out.add((status.favorited ? status : status.copyWith(favorited: true)).toJson());
+      out.add(
+        (status.favorited ? status : status.copyWith(favorited: true)).toJson(),
+      );
     }
     if (out.isEmpty) return;
     for (final o in existing) {
@@ -839,11 +861,7 @@ class Store {
     return (users: out, updatedAt: _toInt(entry['updatedAt']));
   }
 
-  void saveFollowedUsers(
-    String ownerUid,
-    List<User> users, {
-    int? updatedAt,
-  }) {
+  void saveFollowedUsers(String ownerUid, List<User> users, {int? updatedAt}) {
     if (ownerUid.isEmpty) return;
     final root = _readObject('followed_users.json');
     final accounts = root['accounts'] is Map
@@ -938,7 +956,8 @@ class Store {
     ]);
   }
 
-  void clearRecentSuperTopics() => _write('super_topics.json', const <Object>[]);
+  void clearRecentSuperTopics() =>
+      _write('super_topics.json', const <Object>[]);
 
   // ---- 关注列表变动快照（纯本地 diff，按账号保存） ----
 
@@ -985,7 +1004,8 @@ class Store {
     if (raw is! List) return <String>{};
     return {
       for (final item in raw)
-        if (item.toString().trim().isNotEmpty) item.toString().trim().toLowerCase(),
+        if (item.toString().trim().isNotEmpty)
+          item.toString().trim().toLowerCase(),
     };
   }
 
@@ -1013,7 +1033,8 @@ class Store {
 
   // ---- 私信已读 ----
 
-  String chatSeen(String uid) => _readObject('chat-seen.json')[uid]?.toString() ?? '';
+  String chatSeen(String uid) =>
+      _readObject('chat-seen.json')[uid]?.toString() ?? '';
 
   void markChatSeen(String uid, String token) {
     if (uid.isEmpty || token.isEmpty) return;
@@ -1085,6 +1106,17 @@ class Store {
     index = found >= 0 ? found : index.clamp(0, items.length - 1);
     final offset = _toInt(raw['offset']);
     final page = _toInt(raw['page']);
+    final pageStarts = <({int start, String? cursor})>[];
+    final starts = raw['pageStarts'];
+    if (starts is List) {
+      for (final entry in starts) {
+        final o = jObj(entry);
+        if (o == null) continue;
+        final start = _toInt(o['start']);
+        if (start <= 0) continue;
+        pageStarts.add((start: start, cursor: o['cursor']?.toString()));
+      }
+    }
     return FeedSnapshot(
       items: items,
       anchorId: items[index].id,
@@ -1093,6 +1125,7 @@ class Store {
       cursor: raw['cursor']?.toString(),
       page: page < 1 ? 1 : page,
       atEnd: raw['atEnd'] == true,
+      pageStarts: pageStarts,
     );
   }
 
@@ -1110,6 +1143,10 @@ class Store {
       'cursor': snapshot.cursor,
       'page': snapshot.page < 1 ? 1 : snapshot.page,
       'atEnd': snapshot.atEnd,
+      'pageStarts': [
+        for (final pageStart in snapshot.pageStarts)
+          {'start': pageStart.start, 'cursor': pageStart.cursor},
+      ],
       'savedAt': DateTime.now().millisecondsSinceEpoch,
       'items': [for (final status in snapshot.items) status.toJson()],
     };
@@ -1133,11 +1170,9 @@ class Store {
   ];
 
   void saveBlocks(List<BlockRule> rules) {
-    _write(
-      'blocks.json',
-      [for (final rule in rules) rule.toJson()],
-      flush: true,
-    );
+    _write('blocks.json', [
+      for (final rule in rules) rule.toJson(),
+    ], flush: true);
   }
 
   // ---- 私信单会话免打扰 ----

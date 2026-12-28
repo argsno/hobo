@@ -51,6 +51,26 @@ class ApiHttpException implements Exception {
   String toString() => 'HTTP $code';
 }
 
+/// 会话续期用的原始响应：保留重定向前的状态码与逐跳 `Set-Cookie`。
+class ApiRawResponse {
+  ApiRawResponse({
+    required this.statusCode,
+    required this.body,
+    required this.headers,
+  });
+
+  final int statusCode;
+  final String body;
+  final Map<String, List<String>> headers;
+
+  List<String> get setCookies => headers['set-cookie'] ?? const [];
+
+  String? header(String name) {
+    final values = headers[name.toLowerCase()];
+    return (values == null || values.isEmpty) ? null : values.first;
+  }
+}
+
 /// 视频直链预检结果：通过极轻量的 `Range: bytes=0-1` 探测提前识别已过期 / 403 / 404
 /// 或错误页，并把跳转中的微博/新浪系 `http://` 升级为 `https://`，避免 ExoPlayer
 /// 对每个失效地址卡住数秒重试。
@@ -92,8 +112,15 @@ class Api {
     receiveTimeout: const Duration(seconds: 4),
   );
 
+  /// 会话续期专用：不挂 `Set-Cookie` 回收拦截器，避免半途失败污染当前会话。
+  static final Dio _rawDio = _build(
+    followRedirects: false,
+    collectCookies: false,
+  );
+
   static Dio _build({
     required bool followRedirects,
+    bool collectCookies = true,
     Duration connectTimeout = const Duration(seconds: 15),
     Duration receiveTimeout = const Duration(seconds: 25),
   }) {
@@ -121,30 +148,72 @@ class Api {
         },
       );
     }
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onResponse: (response, handler) {
-          final request = response.requestOptions;
-          final setCookies = response.headers['set-cookie'] ?? const <String>[];
-          final host = Uri.tryParse(request.uri.toString())?.host ?? '';
-          final sink = cookieSink;
-          if (setCookies.isNotEmpty &&
-              sink != null &&
-              CookieVault.isWeibo(host)) {
-            final uri = Uri.tryParse(request.uri.toString());
-            if (uri != null) {
-              try {
-                sink(uri, setCookies);
-              } on Object {
-                // 回收失败不影响这次请求。
+    if (collectCookies) {
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onResponse: (response, handler) {
+            final request = response.requestOptions;
+            final setCookies =
+                response.headers['set-cookie'] ?? const <String>[];
+            final host = Uri.tryParse(request.uri.toString())?.host ?? '';
+            final sink = cookieSink;
+            if (setCookies.isNotEmpty &&
+                sink != null &&
+                CookieVault.isWeibo(host)) {
+              final uri = Uri.tryParse(request.uri.toString());
+              if (uri != null) {
+                try {
+                  sink(uri, setCookies);
+                } on Object {
+                  // 回收失败不影响这次请求。
+                }
               }
             }
-          }
-          handler.next(response);
+            handler.next(response);
+          },
+        ),
+      );
+    }
+    return dio;
+  }
+
+  /// 原样返回一次请求的响应（含重定向与 `Set-Cookie`），供会话续期逐步处理。
+  static Future<ApiRawResponse> rawRequest(
+    String target, {
+    String method = 'GET',
+    String? cookie,
+    Map<String, String>? form,
+    String? referer,
+    String? accept,
+    String? origin,
+    bool ajax = false,
+  }) async {
+    final response = await _rawDio.request<dynamic>(
+      target,
+      data: form,
+      options: Options(
+        method: method,
+        followRedirects: false,
+        responseType: ResponseType.plain,
+        validateStatus: (_) => true,
+        headers: {
+          'User-Agent': desktopUa,
+          'Accept': accept ?? '*/*',
+          if (ajax) 'X-Requested-With': 'XMLHttpRequest',
+          if (ajax) 'MWeibo-Pwa': '1',
+          if (referer != null && referer.isNotEmpty) 'Referer': referer,
+          if (origin != null && origin.isNotEmpty) 'Origin': origin,
+          if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+          if (form != null)
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         },
       ),
     );
-    return dio;
+    return ApiRawResponse(
+      statusCode: response.statusCode ?? 0,
+      body: response.data?.toString() ?? '',
+      headers: response.headers.map,
+    );
   }
 
   static String url(String base, [Map<String, String?> params = const {}]) {

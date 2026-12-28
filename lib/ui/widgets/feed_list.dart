@@ -39,6 +39,14 @@ class FeedController extends ChangeNotifier {
   final bool keepPreviousOnRefresh;
 
   final List<Status> items = [];
+
+  /// 每页的起始下标与拉取这一页时使用的游标。
+  ///
+  /// 保存「续看快照」时只存列表的一段切片；切片末尾所在页的起始游标才是
+  /// 恢复后能重新取到剩余博文的游标。直接沿用整条列表底部的游标会跳过中间
+  /// 一大段，表现为「关注流按时间刷不全」。
+  final List<({int start, String? cursor})> _pageStarts = [];
+
   String? _cursor;
   int _page = 0;
   bool _started = false;
@@ -59,7 +67,8 @@ class FeedController extends ChangeNotifier {
   String? gapCursor;
   int gapPage = 1;
   bool loadingGap = false;
-  bool get hasGap => gapBeforeId != null && (gapCursor?.isNotEmpty ?? false || _paged != null);
+  bool get hasGap =>
+      gapBeforeId != null && (gapCursor?.isNotEmpty ?? false || _paged != null);
 
   /// 刷新断档时自动向前多拉取的最大补充页数（含首屏最多 1 + 5 = 6 页）。
   static const int maxAutoGapPages = 5;
@@ -68,7 +77,9 @@ class FeedController extends ChangeNotifier {
   static const int manualGapBatchPages = 3;
 
   void clearNewItemsDivider() {
-    if (newItemsDividerBeforeId == null && lastNewCount == 0 && gapBeforeId == null) {
+    if (newItemsDividerBeforeId == null &&
+        lastNewCount == 0 &&
+        gapBeforeId == null) {
       return;
     }
     newItemsDividerBeforeId = null;
@@ -83,6 +94,24 @@ class FeedController extends ChangeNotifier {
   bool get isEmpty => items.isEmpty;
   String? get cursor => _cursor;
   int get page => _page;
+  List<({int start, String? cursor})> get pageStarts =>
+      List.unmodifiable(_pageStarts);
+
+  ({int start, String? cursor})? _pageStartFor(int index) {
+    if (index < 0) return null;
+    ({int start, String? cursor})? hit;
+    for (final page in _pageStarts) {
+      if (page.start > index) break;
+      hit = page;
+    }
+    return hit;
+  }
+
+  /// [index] 所在页的起始游标；没有页边界信息时返回 null。
+  String? pageStartCursorOf(int index) => _pageStartFor(index)?.cursor;
+
+  /// [index] 所在页在列表里的起始下标。
+  int pageStartOf(int index) => _pageStartFor(index)?.start ?? 0;
 
   /// 页面在请求还没回来时被关掉是很常见的事，别让回来的那一帧再撞上去。
   @override
@@ -109,6 +138,7 @@ class FeedController extends ChangeNotifier {
     String? cursor,
     int page = 1,
     bool atEnd = false,
+    List<({int start, String? cursor})> pageStarts = const [],
   }) {
     items.clear();
     final seen = <String>{};
@@ -120,6 +150,16 @@ class FeedController extends ChangeNotifier {
     _cursor = cursor;
     _page = page < 1 ? 1 : page;
     this.atEnd = atEnd;
+    _pageStarts
+      ..clear()
+      // 切片第一项所在页的起点可能在切片之外：用 null 表示「这一页不能直接
+      // 续拉」，避免把切片上方已经看过的内容又追加到列表底部。
+      ..add((start: 0, cursor: null));
+    for (final pageStart in pageStarts) {
+      if (pageStart.start > 0 && pageStart.start < items.length) {
+        _pageStarts.add((start: pageStart.start, cursor: pageStart.cursor));
+      }
+    }
     _started = true;
     error = null;
     _notify();
@@ -155,13 +195,15 @@ class FeedController extends ChangeNotifier {
         var currentPage = 1;
         var reachedEnd = paged != null
             ? page.hasMore == false || page.items.isEmpty
-            : nextCursor == null || nextCursor.isEmpty || page.items.isEmpty;
+            : nextCursor == null || nextCursor.isEmpty;
 
         // 断档自动补齐：比如上次刷新在 11:00，本次 23:00 刷新只拿到 19:00 之后的第 1 页时，
         // 若与旧列表毫无重叠，自动继续往旧方向拉取最多 maxAutoGapPages 页直到衔接上。
-        for (var round = 0;
-            !hasOverlap && !reachedEnd && round < maxAutoGapPages;
-            round++) {
+        for (
+          var round = 0;
+          !hasOverlap && !reachedEnd && round < maxAutoGapPages;
+          round++
+        ) {
           final prevCursor = nextCursor;
           FeedPage extra;
           try {
@@ -172,8 +214,21 @@ class FeedController extends ChangeNotifier {
             break;
           }
           if (extra.items.isEmpty) {
-            reachedEnd = true;
-            break;
+            if (paged != null) {
+              reachedEnd = true;
+              break;
+            }
+            // 整页都是广告 / 被过滤时游标仍可能继续前进，不能因为本页没有
+            // 可显示内容就把整条流判到底。
+            final nextAfterEmpty = extra.sinceId;
+            if (nextAfterEmpty == null ||
+                nextAfterEmpty.isEmpty ||
+                nextAfterEmpty == prevCursor) {
+              reachedEnd = true;
+              break;
+            }
+            nextCursor = nextAfterEmpty;
+            continue;
           }
           var addedAny = false;
           for (final s in extra.items) {
@@ -202,10 +257,26 @@ class FeedController extends ChangeNotifier {
         items
           ..clear()
           ..addAll(merged.items);
+        // 重建页边界：新拉到的头部整体视为一页（起点 0），旧列表的页边界
+        // 按新增条数整体后移。
+        final oldStarts = List<({int start, String? cursor})>.of(_pageStarts);
+        _pageStarts
+          ..clear()
+          ..add((start: 0, cursor: null));
+        for (final start in oldStarts) {
+          final shifted = start.start + merged.newCount;
+          if (shifted > 0 &&
+              shifted < items.length &&
+              _pageStarts.last.start != shifted) {
+            _pageStarts.add((start: shifted, cursor: start.cursor));
+          }
+        }
         newItemsDividerBeforeId = merged.dividerBeforeId;
         lastNewCount = merged.newCount;
 
-        if (!merged.hasOverlap && !reachedEnd && merged.dividerBeforeId != null) {
+        if (!merged.hasOverlap &&
+            !reachedEnd &&
+            merged.dividerBeforeId != null) {
           gapBeforeId = merged.dividerBeforeId;
           gapCursor = paged != null ? '${currentPage + 1}' : nextCursor;
           gapPage = currentPage;
@@ -215,16 +286,25 @@ class FeedController extends ChangeNotifier {
           gapPage = 1;
         }
 
-        // 仅在旧内容完全为空或新首屏本来就能衔接续页时覆盖底部游标，防止丢掉旧列表后面的续页锚点。
-        if (_cursor == null || merged.newCount == 0) {
+        // 旧列表还在时，底部游标必须保留：用第一页游标覆盖它会让续页把已经
+        // 加载过的页重新拉一遍（看起来就是「刷不出更早的博文」）。
+        if (_cursor == null && !atEnd) {
           _page = currentPage;
-          _cursor = nextCursor ?? _cursor;
+          _cursor = nextCursor;
           atEnd = reachedEnd;
+        }
+        // 有新内容时给底部游标一次重新试探的机会：上一次 atEnd 可能只是
+        // 某一页为空 / 游标暂时没前进造成的误判。
+        if (merged.newCount > 0 && _cursor != null) {
+          atEnd = false;
         }
       } else {
         items
           ..clear()
           ..addAll(freshAll);
+        _pageStarts
+          ..clear()
+          ..add((start: 0, cursor: null));
         newItemsDividerBeforeId = null;
         lastNewCount = 0;
         gapBeforeId = null;
@@ -234,7 +314,7 @@ class FeedController extends ChangeNotifier {
         _cursor = page.sinceId;
         atEnd = paged != null
             ? page.hasMore == false || page.items.isEmpty
-            : page.sinceId == null || page.items.isEmpty;
+            : page.sinceId == null || page.sinceId!.isEmpty;
       }
     } on Object catch (e) {
       error = e.toString();
@@ -272,16 +352,29 @@ class FeedController extends ChangeNotifier {
       var currentPage = gapPage;
       var reachedEnd = false;
 
-      for (var round = 0;
-          !hasOverlap && !reachedEnd && round < manualGapBatchPages;
-          round++) {
+      for (
+        var round = 0;
+        !hasOverlap && !reachedEnd && round < manualGapBatchPages;
+        round++
+      ) {
         final prevCursor = cursor;
         final extra = paged != null
             ? await paged(currentPage + 1, force: true)
             : await _loader!(cursor, force: true);
         if (extra.items.isEmpty) {
-          reachedEnd = true;
-          break;
+          if (paged != null) {
+            reachedEnd = true;
+            break;
+          }
+          final nextAfterEmpty = extra.sinceId;
+          if (nextAfterEmpty == null ||
+              nextAfterEmpty.isEmpty ||
+              nextAfterEmpty == prevCursor) {
+            reachedEnd = true;
+            break;
+          }
+          cursor = nextAfterEmpty;
+          continue;
         }
         var addedAny = false;
         for (final s in extra.items) {
@@ -338,29 +431,65 @@ class FeedController extends ChangeNotifier {
     _notify();
     try {
       final paged = _paged;
-      final page = paged != null
-          ? await paged(_page + 1, force: false)
-          : await _loader!(_cursor, force: false);
-      final fresh = _dedupe(page.items);
-      items.addAll(fresh);
       if (paged != null) {
+        final page = await paged(_page + 1, force: false);
+        final fresh = _dedupe(page.items);
+        _recordPageStart(null);
+        items.addAll(fresh);
         _page += 1;
         if (page.hasMore == false || page.items.isEmpty) atEnd = true;
       } else {
-        final next = page.sinceId;
-        if (next == null ||
-            next.isEmpty ||
-            page.items.isEmpty ||
-            (next == _cursor && fresh.isEmpty)) {
-          atEnd = true;
+        // 整页都是广告 / 被过滤时游标仍在前进：继续翻，不要因为一页没有
+        // 可显示内容就把整条流判到底。最多连续跳过 6 页，防止上游游标异常时空转。
+        var cursor = _cursor;
+        var rounds = 0;
+        while (true) {
+          _recordPageStart(cursor);
+          final page = await _loader!(cursor, force: false);
+          final fresh = _dedupe(page.items);
+          items.addAll(fresh);
+          final next = page.sinceId;
+          if (next == null ||
+              next.isEmpty ||
+              (next == cursor && fresh.isEmpty)) {
+            atEnd = true;
+            _cursor = next ?? _cursor;
+            break;
+          }
+          _cursor = next;
+          cursor = next;
+          rounds++;
+          if (fresh.isNotEmpty || rounds >= 6) break;
         }
-        _cursor = next ?? _cursor;
       }
     } on Object catch (e) {
       error = e.toString();
     } finally {
       loadingMore = false;
       _notify();
+    }
+  }
+
+  /// 记录即将拉取的一页在列表中的起始下标与使用的游标。
+  void _recordPageStart(String? cursor) {
+    if (items.isEmpty) {
+      if (_pageStarts.isEmpty) {
+        _pageStarts.add((start: 0, cursor: cursor));
+      } else {
+        _pageStarts[0] = (start: 0, cursor: cursor);
+      }
+      return;
+    }
+    if (_pageStarts.isEmpty) {
+      _pageStarts.add((start: 0, cursor: null));
+    }
+    if (_pageStarts.last.start == items.length) {
+      _pageStarts[_pageStarts.length - 1] = (
+        start: items.length,
+        cursor: cursor,
+      );
+    } else {
+      _pageStarts.add((start: items.length, cursor: cursor));
     }
   }
 
@@ -500,6 +629,7 @@ class StatusList extends StatefulWidget {
   final ValueChanged<Status>? onOpenStatus;
   final ValueChanged<User>? onOpenUser;
   final void Function(List<Pic> pics, int index)? onOpenImage;
+
   /// 点视频封面：`(这条微博的全部视频, 当前第几个)`，多视频微博靠它从任意一段进播放页。
   final void Function(List<VideoInfo> videos, int index)? onOpenVideo;
   final ValueChanged<Status>? onLongPressStatus;
@@ -540,7 +670,8 @@ class _StatusListState extends State<StatusList> {
   bool _loadMoreQueued = false;
   final Set<String> _expandedCollapsedIds = {};
 
-  ScrollController get _scroll => widget.scrollController ?? (_ownedScroll ??= ScrollController());
+  ScrollController get _scroll =>
+      widget.scrollController ?? (_ownedScroll ??= ScrollController());
 
   /// 点赞：先改本地卡片，失败再撤回。列表页没有独立状态，乐观更新最顺手。
   Future<void> _toggleLike(Status status) =>
@@ -554,7 +685,6 @@ class _StatusListState extends State<StatusList> {
 
   void _longPressImage(List<Pic> pics, int index) =>
       showImageActions(context, pics: pics, index: index);
-
 
   @override
   void initState() {
@@ -677,22 +807,31 @@ class _StatusListState extends State<StatusList> {
               ? pageTopInset(context)
               : padding.top),
       child: hasHeader
-          ? _buildWithHeader(controller, visibleItems, padding, selection, matcher, evalMap)
-          : visibleItems.isEmpty
-          ? _EmptyScrollable(
-              padding: padding,
-              child: _empty(controller),
+          ? _buildWithHeader(
+              controller,
+              visibleItems,
+              padding,
+              selection,
+              matcher,
+              evalMap,
             )
-          : _buildList(controller, visibleItems, padding, selection, matcher, evalMap),
+          : visibleItems.isEmpty
+          ? _EmptyScrollable(padding: padding, child: _empty(controller))
+          : _buildList(
+              controller,
+              visibleItems,
+              padding,
+              selection,
+              matcher,
+              evalMap,
+            ),
     );
   }
 
   Widget _empty(FeedController controller) {
     return HoboEmpty(
       title: controller.error ?? widget.emptyTitle,
-      message: controller.error == null
-          ? widget.emptyMessage
-          : '下拉或点刷新再试一次',
+      message: controller.error == null ? widget.emptyMessage : '下拉或点刷新再试一次',
       action: widget.emptyAction,
     );
   }
@@ -764,8 +903,7 @@ class _StatusListState extends State<StatusList> {
     }
     final status = visibleItems[itemIndex];
     final showGap =
-        controller.gapBeforeId != null &&
-        controller.gapBeforeId == status.id;
+        controller.gapBeforeId != null && controller.gapBeforeId == status.id;
     final showNewDivider =
         controller.newItemsDividerBeforeId != null &&
         controller.newItemsDividerBeforeId == status.id;
@@ -774,7 +912,8 @@ class _StatusListState extends State<StatusList> {
         widget.lastReadBeforeId != null &&
         widget.lastReadBeforeId == status.id;
     final quotedBlocked =
-        status.retweeted != null && matcher.shouldBlockQuoted(status.retweeted!);
+        status.retweeted != null &&
+        matcher.shouldBlockQuoted(status.retweeted!);
     final eval = evalMap[status.id];
     final isCollapsed =
         (eval?.shouldCollapse ?? false) &&
@@ -807,9 +946,9 @@ class _StatusListState extends State<StatusList> {
                   setState(() => _expandedCollapsedIds.add(status.id)),
               child: Text(
                 '已折叠（${eval?.reason ?? '命中过滤规则'}）· 点按临时展开',
-                style: AppTextStyle.caption1.of(context).copyWith(
-                  color: context.colorScheme.onSurfaceVariant,
-                ),
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: context.colorScheme.onSurfaceVariant),
               ),
             )
           else
@@ -818,27 +957,28 @@ class _StatusListState extends State<StatusList> {
               selected: selection != null && selection == status.id,
               highlighted: isHighlighted,
               quotedBlocked: quotedBlocked,
-            hiddenSuperTopicId: widget.hiddenSuperTopicId,
-            onOpen: () => widget.onOpenStatus?.call(status),
-            onOpenQuoted: quotedBlocked ? null : widget.onOpenStatus,
-            onOpenArticle: widget.onOpenArticle ??
-                (article) => openArticle(context, article),
-            onUser: widget.onOpenUser,
-            onImage: widget.onOpenImage,
-            onLongPressImage: _longPressImage,
-            onVideo: widget.onOpenVideo,
-            onLink: widget.onLink,
-            onLike: () => _toggleLike(status),
-            onRepost: () => _repost(status),
-            onComment: () => _openComments(status),
-            onEditHistory: widget.onEditHistory == null
-                ? null
-                : () => widget.onEditHistory!(status),
-            onQuotedEditHistory: widget.onEditHistory,
-            onLongPress: widget.onLongPressStatus == null
-                ? null
-                : () => widget.onLongPressStatus!(status),
-          ),
+              hiddenSuperTopicId: widget.hiddenSuperTopicId,
+              onOpen: () => widget.onOpenStatus?.call(status),
+              onOpenQuoted: quotedBlocked ? null : widget.onOpenStatus,
+              onOpenArticle:
+                  widget.onOpenArticle ??
+                  (article) => openArticle(context, article),
+              onUser: widget.onOpenUser,
+              onImage: widget.onOpenImage,
+              onLongPressImage: _longPressImage,
+              onVideo: widget.onOpenVideo,
+              onLink: widget.onLink,
+              onLike: () => _toggleLike(status),
+              onRepost: () => _repost(status),
+              onComment: () => _openComments(status),
+              onEditHistory: widget.onEditHistory == null
+                  ? null
+                  : () => widget.onEditHistory!(status),
+              onQuotedEditHistory: widget.onEditHistory,
+              onLongPress: widget.onLongPressStatus == null
+                  ? null
+                  : () => widget.onLongPressStatus!(status),
+            ),
         ],
       ),
     );
@@ -915,9 +1055,7 @@ mergeRefreshedStatuses(List<Status> oldItems, List<Status> freshItems) {
     for (final s in freshItems)
       if (s.id.isEmpty || !oldIds.contains(s.id)) s,
   ];
-  final refreshedOld = <Status>[
-    for (final s in oldItems) freshById[s.id] ?? s,
-  ];
+  final refreshedOld = <Status>[for (final s in oldItems) freshById[s.id] ?? s];
   if (newHead.isEmpty) {
     return (
       items: refreshedOld,
@@ -964,11 +1102,13 @@ class GapLoadDivider extends StatelessWidget {
             ],
             Text(
               loading ? '正在补齐中间未读的微博…' : '中间还有未加载的微博，点击继续补齐',
-              style: AppTextStyle.caption1.of(context).copyWith(
-                fontSize: 12.5,
-                color: scheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(
+                    fontSize: 12.5,
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
             ),
           ],
         ),
@@ -1009,11 +1149,13 @@ class NewContentDivider extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Text(
                 label,
-                style: AppTextStyle.caption1.of(context).copyWith(
-                  fontSize: 12,
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w500,
-                ),
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(
+                      fontSize: 12,
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
               ),
             ),
             Expanded(child: Container(height: 1, color: line)),
@@ -1041,10 +1183,9 @@ class LastReadDivider extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
               '上次刷到这里',
-              style: AppTextStyle.caption1.of(context).copyWith(
-                fontSize: 12,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
           ),
           Expanded(child: Container(height: 1, color: line)),

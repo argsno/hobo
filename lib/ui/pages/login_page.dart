@@ -28,7 +28,8 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  static const _loginUrl = 'https://passport.weibo.cn/signin/login?entry=mweibo';
+  static const _loginUrl =
+      'https://passport.weibo.cn/signin/login?entry=mweibo';
 
   WebViewController? _web;
   bool _checking = false;
@@ -102,8 +103,8 @@ class _LoginPageState extends State<LoginPage> {
         await CookieVault.inject(existing);
       }
     } else {
-      // 退出登录或未登录态进入登录页，清掉可能残留的上一个账号 WebView 登录态。
-      await CookieVault.clearWebViewCookies();
+      // 不要主动清 WebView：SUB 失效但 passport 会话（ALC）还在时，登录页
+      // 还能靠它自动抓回原账号；主动退出登录时 logout() 已经清过一次。
     }
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -211,101 +212,96 @@ class _LoginPageState extends State<LoginPage> {
       },
       child: HoboPage(
         title: widget.addAccount ? '添加账号' : '登录',
-        leading: HoboBackButton(
-          onPressed: () => unawaited(_cancel()),
-        ),
-      actions: [
-        HoboBarAction(label: '完成', onPressed: _checking ? null : _tryLogin),
-      ],
-      // `HoboPage` 的顶栏浮在 body 上方：WebView 必须让出 `appBarInset`，
-      // 否则微博登录页顶部的「切换登录方式 / 账号密码 / 短信」栏会被顶栏完全挡住。
-      // 底部按钮同样改为独立底栏而非浮在网页上方，避免盖住网页底部的登录方式入口。
-      body: AppBarClearance(
-        child: Column(
-          children: [
-            if (_progress > 0 && _progress < 100)
-              LinearProgressIndicator(value: _progress / 100),
-            Expanded(
-              child: Stack(
-                children: [
-                  if (widget.webSlotBuilder != null)
-                    Positioned.fill(
-                      child: Builder(builder: widget.webSlotBuilder!),
-                    )
-                  else if (web != null)
-                    Positioned.fill(child: WebViewWidget(controller: web))
-                  else if (_ready)
-                    const Center(child: ActivityIndicator(size: 24))
-                  else
-                    const HoboLoading(label: '正在打开登录页…'),
-                  if (_error != null)
-                    Positioned.fill(
-                      child: ColoredBox(
-                        color: scheme.surface,
-                        child: HoboEmpty(
-                          title: '登录页打不开',
-                          message: _error,
-                          action: TextButton(
-                            onPressed: () {
-                              setState(() => _error = null);
-                              _web?.reload();
-                            },
-                            child: const Text('重试'),
+        leading: HoboBackButton(onPressed: () => unawaited(_cancel())),
+        actions: [
+          HoboBarAction(label: '完成', onPressed: _checking ? null : _tryLogin),
+        ],
+        // `HoboPage` 的顶栏浮在 body 上方：WebView 必须让出 `appBarInset`，
+        // 否则微博登录页顶部的「切换登录方式 / 账号密码 / 短信」栏会被顶栏完全挡住。
+        // 底部按钮同样改为独立底栏而非浮在网页上方，避免盖住网页底部的登录方式入口。
+        body: AppBarClearance(
+          child: Column(
+            children: [
+              if (_progress > 0 && _progress < 100)
+                LinearProgressIndicator(value: _progress / 100),
+              Expanded(
+                child: Stack(
+                  children: [
+                    if (widget.webSlotBuilder != null)
+                      Positioned.fill(
+                        child: Builder(builder: widget.webSlotBuilder!),
+                      )
+                    else if (web != null)
+                      Positioned.fill(child: WebViewWidget(controller: web))
+                    else if (_ready)
+                      const Center(child: ActivityIndicator(size: 24))
+                    else
+                      const HoboLoading(label: '正在打开登录页…'),
+                    if (_error != null)
+                      Positioned.fill(
+                        child: ColoredBox(
+                          color: scheme.surface,
+                          child: HoboEmpty(
+                            title: '登录页打不开',
+                            message: _error,
+                            action: TextButton(
+                              onPressed: () {
+                                setState(() => _error = null);
+                                _web?.reload();
+                              },
+                              child: const Text('重试'),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.fromLTRB(16, 10, 16, bottomInset + 12),
-              decoration: BoxDecoration(
-                color: SurfaceLevel.page.colorOf(scheme),
-                border: Border(
-                  top: BorderSide(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
-                    width: 0.5,
-                  ),
+                  ],
                 ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _FootButton(
-                    label: '扫码登录',
-                    onPressed: () async {
-                      final ok = await showQrLoginDialog(context);
-                      if (ok == true && mounted) {
-                        _loggedIn = true;
-                        context.read<Settings>().applyLocalMode(false);
-                        Navigator.of(context).pop(true);
-                      }
-                    },
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.fromLTRB(16, 10, 16, bottomInset + 12),
+                decoration: BoxDecoration(
+                  color: SurfaceLevel.page.colorOf(scheme),
+                  border: Border(
+                    top: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      width: 0.5,
+                    ),
                   ),
-                  const SizedBox(width: 10),
-                  _FootButton(
-                    label: '粘贴 Cookie',
-                    onPressed: _manualCookie,
-                  ),
-                  if (!widget.addAccount) ...[
-                    const SizedBox(width: 10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
                     _FootButton(
-                      label: '纯本地浏览',
+                      label: '扫码登录',
                       onPressed: () async {
-                        await context.read<Repo>().enterLocalMode();
-                        if (!mounted) return;
-                        Navigator.of(context).pop(false);
+                        final ok = await showQrLoginDialog(context);
+                        if (ok == true && mounted) {
+                          _loggedIn = true;
+                          context.read<Settings>().applyLocalMode(false);
+                          Navigator.of(context).pop(true);
+                        }
                       },
                     ),
+                    const SizedBox(width: 10),
+                    _FootButton(label: '粘贴 Cookie', onPressed: _manualCookie),
+                    if (!widget.addAccount) ...[
+                      const SizedBox(width: 10),
+                      _FootButton(
+                        label: '纯本地浏览',
+                        onPressed: () async {
+                          await context.read<Repo>().enterLocalMode();
+                          if (!mounted) return;
+                          Navigator.of(context).pop(false);
+                        },
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -340,10 +336,12 @@ class _FootButton extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               label,
-              style: AppTextStyle.footnote.of(context).copyWith(
-                fontSize: 12,
-                color: context.colorScheme.onSurfaceVariant,
-              ),
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(
+                    fontSize: 12,
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
             ),
           ],
         ),

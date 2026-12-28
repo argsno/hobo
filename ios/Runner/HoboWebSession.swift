@@ -13,7 +13,7 @@ final class HoboWebSession {
     let domainKey: String
   }
 
-  /// 与 Android `cookieUrls` 保持同样的三个逻辑域与顺序。
+  /// 与 Android `cookieUrls` 保持同样的逻辑域与顺序。
   private static let targets: [CookieTarget] = [
     CookieTarget(
       url: URL(string: "https://m.weibo.cn/")!,
@@ -26,6 +26,19 @@ final class HoboWebSession {
     CookieTarget(
       url: URL(string: "https://passport.weibo.cn/")!,
       domainKey: "passport.weibo.cn"
+    ),
+    // 长期登录凭证 ALC / ALF 与 SUBP 所在域，漏读会导致无法静默续期。
+    CookieTarget(
+      url: URL(string: "https://passport.weibo.com/")!,
+      domainKey: "passport.weibo.com"
+    ),
+    CookieTarget(
+      url: URL(string: "https://login.sina.com.cn/")!,
+      domainKey: "login.sina.com.cn"
+    ),
+    CookieTarget(
+      url: URL(string: "https://sina.com.cn/")!,
+      domainKey: ".sina.com.cn"
     ),
   ]
 

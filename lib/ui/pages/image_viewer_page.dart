@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
+import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:flutter/gestures.dart' show VelocityTracker, kTouchSlop;
 import 'package:flutter/services.dart';
@@ -1735,7 +1735,8 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       }
     } else if (gifCtrl != null) {
       final size = gifCtrl.value.size;
-      final aspect = knownAspect ??
+      final aspect =
+          knownAspect ??
           (gifCtrl.value.aspectRatio > 0 ? gifCtrl.value.aspectRatio : 1.0);
       content = AspectRatio(
         aspectRatio: aspect,
@@ -1939,106 +1940,53 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
     final baseStack = Stack(
       fit: StackFit.expand,
       children: [
-        if (hasSeparateThumb && !_largeLoaded)
-          RemoteImage(
-            url: widget.thumbUrl,
-            fit: widget.fit,
-            placeholderColor: const Color(0xFF111111),
-            filterQuality: FilterQuality.medium,
+        // 先铺一张模糊的低清缩略图，高清就绪后再交叉淡入；切换图片时不再出现
+        // 任何进度条 / 百分比 / 菊花。
+        if (hasSeparateThumb)
+          AnimatedOpacity(
+            opacity: _largeLoaded ? 0 : 1,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOut,
+            child: ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: Transform.scale(
+                  scale: 1.06,
+                  child: RemoteImage(
+                    url: widget.thumbUrl,
+                    fit: widget.fit,
+                    placeholderColor: const Color(0xFF111111),
+                    filterQuality: FilterQuality.medium,
+                  ),
+                ),
+              ),
+            ),
           ),
         Image(
           image: HoboNetworkImage(largeUrl, headers: _headersFor(largeUrl)),
           fit: widget.fit,
           filterQuality: FilterQuality.medium,
           gaplessPlayback: true,
-          loadingBuilder: (context, child, progress) {
-            if (progress == null) return child;
-            final loaded = progress.cumulativeBytesLoaded;
-            final total = progress.expectedTotalBytes;
-            final label = formatImageProgress(loaded, total);
-            final ratio = (total != null && total > 0)
-                ? (loaded / total).clamp(0.0, 1.0).toDouble()
-                : null;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                child,
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: const ShapeDecoration(
-                      color: Color(0x99000000),
-                      shape: AppShape.lg,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (ratio != null)
-                          SizedBox(
-                            width: 112,
-                            height: 3.5,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(2),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  const ColoredBox(color: Color(0x4DFFFFFF)),
-                                  FractionallySizedBox(
-                                    alignment: Alignment.centerLeft,
-                                    widthFactor: ratio,
-                                    child: const ColoredBox(
-                                      color: Color(0xFFFFFFFF),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        else
-                          const ActivityIndicator(
-                            size: 18,
-                            color: Color(0xFFFFFFFF),
-                          ),
-                        if (label.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            label,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: Color(0xFFFFFFFF),
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
           frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded || frame != null) {
-              if (!_largeLoaded) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && !_largeLoaded) {
-                    setState(() => _largeLoaded = true);
-                  }
-                });
-              }
-              return child;
+            final ready = wasSynchronouslyLoaded || frame != null;
+            if (!ready) {
+              // 没有独立缩略图时只留深色底，不显示任何进度指示。
+              return hasSeparateThumb
+                  ? const SizedBox.shrink()
+                  : const ColoredBox(color: Color(0xFF111111));
             }
-            if (hasSeparateThumb) {
-              return const SizedBox.shrink();
+            if (!_largeLoaded) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_largeLoaded) {
+                  setState(() => _largeLoaded = true);
+                }
+              });
             }
-            return const ColoredBox(
-              color: Color(0xFF111111),
-              child: Center(
-                child: ActivityIndicator(size: 22, color: Color(0x99FFFFFF)),
-              ),
+            return AnimatedOpacity(
+              opacity: _largeLoaded ? 1 : 0,
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOut,
+              child: child,
             );
           },
           errorBuilder: (context, error, stack) {

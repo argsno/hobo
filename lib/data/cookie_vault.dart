@@ -21,7 +21,9 @@ abstract final class CookieVault {
       host == 'weibo.com' ||
       host.endsWith('.weibo.com') ||
       host == 'sina.cn' ||
-      host.endsWith('.sina.cn');
+      host.endsWith('.sina.cn') ||
+      host == 'sina.com.cn' ||
+      host.endsWith('.sina.com.cn');
 
   /// 把 `Cookie` 头拆成「一行一条」。
   static List<String> parseHeader(String header) => header

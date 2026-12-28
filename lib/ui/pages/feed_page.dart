@@ -238,7 +238,8 @@ class _FeedPageState extends State<FeedPage>
   void _handleScroll(double delta, bool atTop) {
     _scheduleSave();
     final activeScroll = _scrolls[_activeTabKey];
-    final under = activeScroll != null &&
+    final under =
+        activeScroll != null &&
         activeScroll.hasClients &&
         activeScroll.position.pixels > 2.0;
     if (_scrolledUnder.value != under) {
@@ -311,9 +312,7 @@ class _FeedPageState extends State<FeedPage>
       tabs.removeWhere((tab) => !visible.contains(tab.key));
       if (tabs.isEmpty) {
         tabs.add(
-          FeedTabSelection(
-            guest ? FeedTabItem.recommend : FeedTabItem.follow,
-          ),
+          FeedTabSelection(guest ? FeedTabItem.recommend : FeedTabItem.follow),
         );
       }
     }
@@ -343,8 +342,12 @@ class _FeedPageState extends State<FeedPage>
           cursor: snapshot.cursor,
           page: snapshot.page,
           atEnd: snapshot.atEnd,
+          pageStarts: snapshot.pageStarts,
         );
-        _snapshotAnchors[key] = (id: snapshot.anchorId, offset: snapshot.offset);
+        _snapshotAnchors[key] = (
+          id: snapshot.anchorId,
+          offset: snapshot.offset,
+        );
       }
       return controller;
     });
@@ -384,78 +387,75 @@ class _FeedPageState extends State<FeedPage>
   FeedController _createController(FeedTabSelection selection) {
     final repo = context.read<Repo>();
     switch (selection.item) {
-        case FeedTabItem.follow:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.friends(maxId: cursor, force: force),
-            keepPreviousOnRefresh: true,
+      case FeedTabItem.follow:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.friends(maxId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.circle:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.circle(maxId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.recommend:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.container('102803', sinceId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.original:
+        return FeedController(
+          (cursor, {required force}) =>
+              _loadOriginalFeed(repo, cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.special:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.special(maxId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.secret:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.secret(maxId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.local:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.localFollows(maxId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.favorites:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.favoriteFeed(cursor: cursor, force: force),
+        );
+      case FeedTabItem.nearby:
+        return FeedController((cursor, {required force}) {
+          final s = context.read<Settings>();
+          return repo.nearby(
+            s.nearbyCustom ? '${s.nearbyPlaceLat}' : '31.2304',
+            s.nearbyCustom ? '${s.nearbyPlaceLon}' : '121.4737',
+            maxId: cursor,
+            force: force,
           );
-        case FeedTabItem.circle:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.circle(maxId: cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.recommend:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.container('102803', sinceId: cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.original:
-          return FeedController(
-            (cursor, {required force}) =>
-                _loadOriginalFeed(repo, cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.special:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.special(maxId: cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.secret:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.secret(maxId: cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.local:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.localFollows(maxId: cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.favorites:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.favoriteFeed(cursor: cursor, force: force),
-          );
-        case FeedTabItem.nearby:
-          return FeedController(
-            (cursor, {required force}) {
-              final s = context.read<Settings>();
-              return repo.nearby(
-                s.nearbyCustom ? '${s.nearbyPlaceLat}' : '31.2304',
-                s.nearbyCustom ? '${s.nearbyPlaceLon}' : '121.4737',
-                maxId: cursor,
-                force: force,
-              );
-            },
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.group:
-          final gid = selection.group?.gid ?? '';
-          return FeedController(
-            (cursor, {required force}) => repo.groupFeed(gid, maxId: cursor),
-            keepPreviousOnRefresh: true,
-          );
-        case FeedTabItem.none:
-          return FeedController(
-            (cursor, {required force}) =>
-                repo.container('102803', sinceId: cursor, force: force),
-            keepPreviousOnRefresh: true,
-          );
+        }, keepPreviousOnRefresh: true);
+      case FeedTabItem.group:
+        final gid = selection.group?.gid ?? '';
+        return FeedController(
+          (cursor, {required force}) => repo.groupFeed(gid, maxId: cursor),
+          keepPreviousOnRefresh: true,
+        );
+      case FeedTabItem.none:
+        return FeedController(
+          (cursor, {required force}) =>
+              repo.container('102803', sinceId: cursor, force: force),
+          keepPreviousOnRefresh: true,
+        );
     }
   }
 
@@ -568,6 +568,12 @@ class _FeedPageState extends State<FeedPage>
       final maxStart = items.length - _snapshotMaxItems;
       from = (index - _snapshotLeadItems).clamp(0, maxStart);
       to = from + _snapshotMaxItems;
+      // 切片末尾所在页的起点在切片之前时，页起始游标会把切片上方已经看过
+      // 的内容重新补到列表底部；这种情况改存最底部的 60 条，游标 / atEnd 才准。
+      if (controller.pageStartOf(to - 1) < from) {
+        to = items.length;
+        from = (to - _snapshotMaxItems).clamp(0, to);
+      }
     }
     final slice = items.sublist(from, to);
     final anchorIndex = (index - from).clamp(0, slice.length - 1);
@@ -576,9 +582,22 @@ class _FeedPageState extends State<FeedPage>
         : items[index].id;
     final offset = anchor.offset.round();
     settings.applyFeedAnchor(_owner(), key, items[index].id, index, offset);
+    final reachesBottom = to == items.length;
+    final savedCursor = reachesBottom
+        ? controller.cursor
+        : controller.pageStartCursorOf(to - 1);
+    final savedAtEnd = reachesBottom ? controller.atEnd : false;
+    final sliceStarts = <({int start, String? cursor})>[
+      for (final pageStart in controller.pageStarts)
+        if (pageStart.start > from && pageStart.start < to)
+          (start: pageStart.start - from, cursor: pageStart.cursor),
+    ];
+    final startsSignature = sliceStarts
+        .map((pageStart) => '${pageStart.start}:${pageStart.cursor}')
+        .join(',');
     final signature =
         '${_owner()}:$from:$to:${items.length}:${slice.first.id}:${slice.last.id}:'
-        '${controller.cursor}:${controller.page}:${controller.atEnd}';
+        '${savedCursor ?? ''}:${controller.page}:$savedAtEnd:$startsSignature';
     if (_snapshotSignatures[key] == signature) return;
     _snapshotSignatures[key] = signature;
     store.saveFeedSnapshot(
@@ -589,9 +608,10 @@ class _FeedPageState extends State<FeedPage>
         anchorId: anchorId,
         index: anchorIndex,
         offset: offset,
-        cursor: controller.cursor,
+        cursor: savedCursor,
         page: controller.page,
-        atEnd: controller.atEnd,
+        atEnd: savedAtEnd,
+        pageStarts: sliceStarts,
       ),
     );
   }
@@ -616,30 +636,34 @@ class _FeedPageState extends State<FeedPage>
   Widget build(BuildContext context) {
     // visibleFeedTabs 每次返回新的 Set.unmodifiable 视图，转成值相等的字符串签名，
     // 避免无关设置项通知时误判变化而重建整棵信息流。
-    final (:feedTabKey, :visibleSignature, :nearbySignature, :nearbyLabel) =
-        context.select<
-          Settings,
-          ({
-            String feedTabKey,
-            String visibleSignature,
-            String nearbySignature,
-            String nearbyLabel,
-          })
-        >(
-          (s) => (
-            feedTabKey: s.feedTab.key,
-            // 带上数量前缀：即使旧数据把可见栏目存成空集合，签名也不会是空串
-            //（否则 debug 的 assert(visibleSignature.isNotEmpty) 会红屏）。
-            visibleSignature:
-                '${s.visibleFeedTabs == null ? '*' : '${s.visibleFeedTabs!.length}:${s.visibleFeedTabs!.join('\x00')}'}'
-                '|${s.feedTabOrder == null ? '*' : s.feedTabOrder!.join('\x00')}',
-            nearbySignature:
-                '${s.nearbyCustom}|${s.nearbyPlaceName}|${s.nearbyPlaceLat}|${s.nearbyPlaceLon}',
-            nearbyLabel: s.nearbyCustom && s.nearbyPlaceName.isNotEmpty
-                ? '当前城市：${s.nearbyPlaceName}'
-                : '默认位置（上海）',
-          ),
-        );
+    final (
+      :feedTabKey,
+      :visibleSignature,
+      :nearbySignature,
+      :nearbyLabel,
+    ) = context.select<
+      Settings,
+      ({
+        String feedTabKey,
+        String visibleSignature,
+        String nearbySignature,
+        String nearbyLabel,
+      })
+    >(
+      (s) => (
+        feedTabKey: s.feedTab.key,
+        // 带上数量前缀：即使旧数据把可见栏目存成空集合，签名也不会是空串
+        //（否则 debug 的 assert(visibleSignature.isNotEmpty) 会红屏）。
+        visibleSignature:
+            '${s.visibleFeedTabs == null ? '*' : '${s.visibleFeedTabs!.length}:${s.visibleFeedTabs!.join('\x00')}'}'
+            '|${s.feedTabOrder == null ? '*' : s.feedTabOrder!.join('\x00')}',
+        nearbySignature:
+            '${s.nearbyCustom}|${s.nearbyPlaceName}|${s.nearbyPlaceLat}|${s.nearbyPlaceLon}',
+        nearbyLabel: s.nearbyCustom && s.nearbyPlaceName.isNotEmpty
+            ? '当前城市：${s.nearbyPlaceName}'
+            : '默认位置（上海）',
+      ),
+    );
     if (_nearbySignature != null && _nearbySignature != nearbySignature) {
       final nearbyKey = FeedTabItem.nearby.key;
       final existing = _controllers[nearbyKey];
@@ -721,11 +745,7 @@ class _FeedPageState extends State<FeedPage>
                     child: IconButton.filled(
                       onPressed: _compose,
                       tooltip: '发微博',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.add,
-                        size: 22,
-                        fill: 1,
-                      ),
+                      icon: const GlyphIcon(HoboGlyphs.add, size: 22, fill: 1),
                     ),
                   ),
                 const Spacer(),
@@ -918,18 +938,22 @@ class _FeedPageState extends State<FeedPage>
                       Expanded(
                         child: Text(
                           nearbyLabel,
-                          style: AppTextStyle.footnote.of(context).copyWith(
-                            fontSize: 12,
-                            color: context.colorScheme.onSurfaceVariant,
-                          ),
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(
+                                fontSize: 12,
+                                color: context.colorScheme.onSurfaceVariant,
+                              ),
                         ),
                       ),
                       Text(
                         '切换城市',
-                        style: AppTextStyle.footnote.of(context).copyWith(
-                          fontSize: 12,
-                          color: context.colorScheme.primary,
-                        ),
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(
+                              fontSize: 12,
+                              color: context.colorScheme.primary,
+                            ),
                       ),
                     ],
                   ),
