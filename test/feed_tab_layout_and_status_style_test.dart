@@ -152,7 +152,7 @@ void main() {
     expect(flat.padding.horizontal, 0);
   });
 
-  testWidgets('折叠模式下顶栏显示当前范围，下拉框与栏目选择一致', (tester) async {
+  testWidgets('折叠模式顶栏双胶囊：当前高亮、下一个不高亮、点击前移并循环', (tester) async {
     settings
       ..applyVisibleFeedTabs(['follow', 'recommend', 'favorites', 'nearby'])
       ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
@@ -162,21 +162,90 @@ void main() {
     await tester.pumpWidget(_host(settings, store, tags, repo, const FeedPage()));
     await tester.pumpAndSettle();
 
-    expect(find.text('微博'), findsOneWidget);
-    expect(find.text('推荐'), findsWidgets);
-    final rowsBefore = find.byType(HoboRow);
-    expect(rowsBefore, findsNothing);
+    // 顶栏不再显示「微博」字样。
+    expect(find.text('微博'), findsNothing);
+    String capsuleText(Key key) => tester
+        .widget<Text>(
+          find.descendant(of: find.byKey(key), matching: find.byType(Text)),
+        )
+        .data!;
+    PressSurface surfaceOf(Key key) => tester.widget<PressSurface>(
+      find.descendant(of: find.byKey(key), matching: find.byType(PressSurface)),
+    );
+    const transparent = Color(0x00000000);
 
-    // 点顶栏「微博 · 推荐」展开下拉框，选项应来自可见栏目。
-    await tester.tap(find.text('微博'));
-    await tester.pumpAndSettle();
-    for (final label in ['关注', '推荐', '收藏', '附近']) {
-      expect(find.text(label), findsWidgets, reason: '下拉框缺少栏目「$label」');
-    }
+    expect(capsuleText(const ValueKey('feed-tab-current')), '推荐');
+    expect(capsuleText(const ValueKey('feed-tab-next')), '收藏');
+    expect(
+      surfaceOf(const ValueKey('feed-tab-current')).fill,
+      isNot(transparent),
+    );
+    expect(surfaceOf(const ValueKey('feed-tab-next')).fill, transparent);
 
-    await tester.tap(find.text('收藏').last);
+    // 点下一个胶囊：它补到第一位并高亮，再显示下一个顺序胶囊（附近）。
+    await tester.tap(find.byKey(const ValueKey('feed-tab-next')));
     await tester.pumpAndSettle();
     expect(settings.feedTabKey, 'favorites');
+    expect(capsuleText(const ValueKey('feed-tab-current')), '收藏');
+    expect(capsuleText(const ValueKey('feed-tab-next')), '附近');
+    expect(
+      surfaceOf(const ValueKey('feed-tab-current')).fill,
+      isNot(transparent),
+    );
+    expect(surfaceOf(const ValueKey('feed-tab-next')).fill, transparent);
+
+    // 到最后一个栏目时，第二个胶囊循环显示第一个栏目。
+    await tester.tap(find.byKey(const ValueKey('feed-tab-next')));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'nearby');
+    expect(capsuleText(const ValueKey('feed-tab-current')), '附近');
+    expect(capsuleText(const ValueKey('feed-tab-next')), '关注');
+  });
+
+  testWidgets('折叠模式展开全部胶囊：指示箭头旋转，点选后收起', (tester) async {
+    settings
+      ..applyVisibleFeedTabs(['follow', 'recommend', 'favorites', 'nearby'])
+      ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
+      ..applyFeedTabKey('recommend')
+      ..applyFeedTabLayout(FeedTabLayout.folded);
+
+    await tester.pumpWidget(_host(settings, store, tags, repo, const FeedPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('feed-tab-option-recommend')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('feed-tab-expand')));
+    await tester.pumpAndSettle();
+    for (final key in ['follow', 'recommend', 'favorites', 'nearby']) {
+      expect(
+        find.byKey(ValueKey('feed-tab-option-$key')),
+        findsOneWidget,
+        reason: '展开后缺少栏目胶囊「$key」',
+      );
+    }
+    final rotation = tester.widget<AnimatedRotation>(
+      find.descendant(
+        of: find.byKey(const ValueKey('feed-tab-expand')),
+        matching: find.byType(AnimatedRotation),
+      ),
+    );
+    expect(rotation.turns, 0.5);
+
+    await tester.tap(find.byKey(const ValueKey('feed-tab-option-favorites')));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'favorites');
+    expect(find.byKey(const ValueKey('feed-tab-option-favorites')), findsNothing);
+    expect(
+      tester
+          .widget<AnimatedRotation>(
+            find.descendant(
+              of: find.byKey(const ValueKey('feed-tab-expand')),
+              matching: find.byType(AnimatedRotation),
+            ),
+          )
+          .turns,
+      0,
+    );
   });
 
   testWidgets('折叠模式窄屏顶栏不溢出，右侧全部图标可见', (tester) async {
@@ -220,14 +289,14 @@ void main() {
       }
 
       expect(find.text('推荐'), findsWidgets);
-      if (width >= 412) expect(find.text('微博'), findsOneWidget);
-
-      // 原顶栏左侧的「发微博」入口收进下拉框顶部。
-      await tester.tapAt(const Offset(40, 28));
-      await tester.pumpAndSettle();
-      expect(find.text('发微博'), findsOneWidget);
-      await tester.tapAt(Offset(width / 2, 400));
-      await tester.pumpAndSettle();
+      expect(find.text('微博'), findsNothing);
+      // 320dp 放不下两个胶囊时只保留当前胶囊；360dp 起显示下一个。
+      if (width >= 360) {
+        expect(find.byKey(const ValueKey('feed-tab-next')), findsOneWidget);
+      } else {
+        expect(find.byKey(const ValueKey('feed-tab-next')), findsNothing);
+      }
+      expect(find.text('发微博'), findsNothing);
     }
   });
 

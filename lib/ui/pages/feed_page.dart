@@ -66,6 +66,9 @@ class _FeedPageState extends State<FeedPage>
   String? _nearbySignature;
   double _scrollAccum = 0;
 
+  /// 折叠模式下顶栏「全部栏目」是否展开（胶囊行原地展开在顶栏下方）。
+  bool _foldedTabsExpanded = false;
+
   /// 顶栏胶囊与信息流共用的一条弹簧。
   late final HoboPagerController _pager = HoboPagerController(vsync: this);
 
@@ -216,14 +219,6 @@ class _FeedPageState extends State<FeedPage>
     }
   }
 
-  /// 顶栏发布：发完刷新当前栏目并回到最新一条。
-  Future<void> _compose() async {
-    final published = await openCompose(context);
-    if (published != true || !mounted) return;
-    context.read<ChromeController>().setHidden(false);
-    await _refreshToLatest();
-  }
-
   /// 横滑经过哪一栏就先把它挂上，松手落格时内容已经在了。
   void _mount(int index) {
     final tabs = _tabsFor();
@@ -267,6 +262,8 @@ class _FeedPageState extends State<FeedPage>
         : 0;
     if (_scrollAccum > 24 && pixels > 240) {
       _scrollAccum = 0;
+      // 下滑藏顶栏前先把展开的栏目胶囊收起来，否则列表顶部会留出一段空白。
+      if (_foldedTabsExpanded) setState(() => _foldedTabsExpanded = false);
       chrome.setHidden(true);
     } else if (_scrollAccum < -16) {
       _scrollAccum = 0;
@@ -629,7 +626,10 @@ class _FeedPageState extends State<FeedPage>
     settings.applyFeedTab(selection);
     settings.applyFeedTabKey(selection.key);
     context.read<ChromeController>().setHidden(false);
-    setState(() => _mounted.add(selection.key));
+    setState(() {
+      _mounted.add(selection.key);
+      _foldedTabsExpanded = false;
+    });
   }
 
   @override
@@ -724,10 +724,14 @@ class _FeedPageState extends State<FeedPage>
     final isM3 = context.isM3;
     final toolbarHeight = isM3 ? m3ToolbarHeight : _toolbarHeight;
     final foldedTabs = feedTabLayout == FeedTabLayout.folded;
-    // 折叠时顶栏左侧换成「微博 · 当前栏目 ▾」下拉入口，右侧图标保持原有尺寸与间距；
-    // 左侧下拉可收缩以吸收窄屏空间，避免 Row 溢出出现黄黑条纹。
+    if (!foldedTabs) _foldedTabsExpanded = false;
+    final expandMotion = context.disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    // 折叠时顶栏左侧换成「当前栏目（高亮）+ 下一个栏目」双胶囊，右侧图标保持原有尺寸与间距；
+    // 胶囊组可收缩以吸收窄屏空间，避免 Row 溢出出现黄黑条纹。
     // 顶栏与栏目胶囊/FilterChip 合成一整块：隐藏时一起滑走，不留遮罩盖在信息流上。
-    // 折叠时栏目区收进顶栏「微博」处的下拉框，不再占一行高度。
+    // 折叠时栏目区收进顶栏胶囊，展开时原地出现在顶栏下方。
     final headerHeight =
         topPadding + toolbarHeight + (foldedTabs ? 0.0 : _tabsHeight);
     final headerContent = Padding(
@@ -744,11 +748,13 @@ class _FeedPageState extends State<FeedPage>
                   // 折叠时由 Expanded 独占左侧剩余空间，不再用 Spacer：
                   // 否则 Flexible 收缩后的空间不会回补给 Spacer，右侧图标整体左移、右边留白。
                   Expanded(
-                    child: _FeedTabDropdown(
+                    child: _FeedTabSwitcher(
                       tabs: tabs,
                       selected: selected,
+                      expanded: _foldedTabsExpanded,
+                      onExpandedChanged: (value) =>
+                          setState(() => _foldedTabsExpanded = value),
                       onSelect: _select,
-                      onCompose: isM3 ? null : _compose,
                       onReselected: () {
                         context.read<ChromeController>().setHidden(false);
                         unawaited(_handleHomeTop());
@@ -761,15 +767,6 @@ class _FeedPageState extends State<FeedPage>
                     style: AppTextStyle.pageTitle
                         .of(context)
                         .copyWith(color: context.colorScheme.onSurface),
-                  )
-                else
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton.filled(
-                      onPressed: _compose,
-                      tooltip: '发微博',
-                      icon: const GlyphIcon(HoboGlyphs.add, size: 22, fill: 1),
-                    ),
                   ),
                 if (!foldedTabs) const Spacer(),
                 PressScale(
@@ -867,6 +864,30 @@ class _FeedPageState extends State<FeedPage>
                     ),
                   ),
           ),
+          if (foldedTabs)
+            AnimatedSize(
+              duration: expandMotion,
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _foldedTabsExpanded
+                  ? SizedBox(
+                      height: _tabsHeight,
+                      child: _FeedTabCapsuleList(
+                        tabs: tabs,
+                        selected: selected,
+                        onSelect: (tab) {
+                          setState(() => _foldedTabsExpanded = false);
+                          _select(tab);
+                        },
+                        onReselected: () {
+                          setState(() => _foldedTabsExpanded = false);
+                          context.read<ChromeController>().setHidden(false);
+                          unawaited(_handleHomeTop());
+                        },
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity, height: 0),
+            ),
         ],
       ),
     );
@@ -881,24 +902,31 @@ class _FeedPageState extends State<FeedPage>
       child: Stack(
         children: [
           Positioned.fill(
-            child: HoboPager(
-              controller: _pager,
-              index: selectedIndex,
-              onIndexChanged: (index) {
-                if (index >= 0 && index < tabs.length) _select(tabs[index]);
-              },
-              onNeedsPage: _mount,
-              children: [
-                for (final tab in tabs)
-                  _mounted.contains(tab.key)
-                      ? _tabPage(
-                          tab,
-                          headerHeight: headerHeight,
-                          guest: guest,
-                          nearbyLabel: nearbyLabel,
-                        )
-                      : const SizedBox.shrink(),
-              ],
+            child: AnimatedPadding(
+              duration: expandMotion,
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.only(
+                top: foldedTabs && _foldedTabsExpanded ? _tabsHeight : 0,
+              ),
+              child: HoboPager(
+                controller: _pager,
+                index: selectedIndex,
+                onIndexChanged: (index) {
+                  if (index >= 0 && index < tabs.length) _select(tabs[index]);
+                },
+                onNeedsPage: _mount,
+                children: [
+                  for (final tab in tabs)
+                    _mounted.contains(tab.key)
+                        ? _tabPage(
+                            tab,
+                            headerHeight: headerHeight,
+                            guest: guest,
+                            nearbyLabel: nearbyLabel,
+                          )
+                        : const SizedBox.shrink(),
+                ],
+              ),
             ),
           ),
           Positioned(
@@ -1035,229 +1063,257 @@ class _FeedPageState extends State<FeedPage>
   }
 }
 
-/// 折叠模式下的顶栏栏目下拉框：在「微博」处显示当前筛选范围，点按原地弹出列表。
-/// 选项直接复用首页 [_FeedPageState._tabsFor] 的结果，和「微博页栏目」选择完全一致。
-class _FeedTabDropdown extends StatefulWidget {
-  const _FeedTabDropdown({
+/// 折叠模式下的顶栏栏目指示器：显示「当前栏目（高亮）+ 下一个栏目」两个胶囊，
+/// 点下一个胶囊直接切换；右侧小箭头展开/收起全部栏目（顶栏下方原地展开）。
+/// 栏目顺序与「微博页栏目」的选择、排序、关注分组完全一致（同一份 `_tabsFor()`）。
+class _FeedTabSwitcher extends StatefulWidget {
+  const _FeedTabSwitcher({
+    required this.tabs,
+    required this.selected,
+    required this.expanded,
+    required this.onExpandedChanged,
+    required this.onSelect,
+    required this.onReselected,
+  });
+
+  final List<FeedTabSelection> tabs;
+  final FeedTabSelection selected;
+  final bool expanded;
+  final ValueChanged<bool> onExpandedChanged;
+  final ValueChanged<FeedTabSelection> onSelect;
+  final VoidCallback onReselected;
+
+  @override
+  State<_FeedTabSwitcher> createState() => _FeedTabSwitcherState();
+}
+
+class _FeedTabSwitcherState extends State<_FeedTabSwitcher> {
+  /// 胶囊窗口的切换方向：true 表示切到后一个栏目（新胶囊从右侧滑入）。
+  bool _forward = true;
+  late int _lastIndex;
+
+  int get _index =>
+      widget.tabs.indexWhere((tab) => tab.key == widget.selected.key);
+
+  @override
+  void initState() {
+    super.initState();
+    _lastIndex = _index < 0 ? 0 : _index;
+  }
+
+  @override
+  void didUpdateWidget(covariant _FeedTabSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final index = _index;
+    if (index < 0 || index == _lastIndex || widget.tabs.length < 2) return;
+    final count = widget.tabs.length;
+    final forward = (index - _lastIndex + count) % count;
+    final backward = (count - forward) % count;
+    _forward = forward <= backward;
+    _lastIndex = index;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = widget.tabs;
+    final index = _index;
+    final next = tabs.length > 1 && index >= 0
+        ? tabs[(index + 1) % tabs.length]
+        : null;
+    final motion = context.disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 窄屏放不下两个胶囊时只保留当前胶囊；右侧五个图标仍保持原尺寸与间距。
+        final showNext = next != null && constraints.maxWidth >= 94;
+        final pair = AnimatedSwitcher(
+          duration: motion,
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              ...previousChildren,
+              if (currentChild != null) currentChild,
+            ],
+          ),
+          transitionBuilder: (child, animation) => _CapsulePairTransition(
+            animation: animation,
+            forward: _forward,
+            child: child,
+          ),
+          child: Row(
+            key: ValueKey(
+              '${widget.selected.key}|${showNext ? next.key : ''}',
+            ),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _FeedTabCapsule(
+                key: const ValueKey('feed-tab-current'),
+                label: widget.selected.label,
+                selected: true,
+                onTap: widget.onReselected,
+              ),
+              if (showNext) ...[
+                const SizedBox(width: 4),
+                _FeedTabCapsule(
+                  key: const ValueKey('feed-tab-next'),
+                  label: next.label,
+                  selected: false,
+                  onTap: () => widget.onSelect(next),
+                ),
+              ],
+            ],
+          ),
+        );
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: pair,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Semantics(
+              button: true,
+              label: widget.expanded ? '收起全部栏目' : '展开全部栏目',
+              child: PressSurface(
+                key: const ValueKey('feed-tab-expand'),
+                fill: const Color(0x00000000),
+                shape: styleShape(context, AppCorner.full, isFull: true),
+                foreground: context.colorScheme.onSurfaceVariant,
+                minimum: const BoxConstraints(minWidth: 24, minHeight: 32),
+                pressScale: 0.88,
+                onPressed: () => widget.onExpandedChanged(!widget.expanded),
+                child: AnimatedRotation(
+                  turns: widget.expanded ? 0.5 : 0,
+                  duration: motion,
+                  curve: Curves.easeOutCubic,
+                  child: const GlyphIcon(Glyphs.chevronDown, size: 18),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 双胶囊切换时的横滑 + 淡入淡出：新窗口从前进方向滑入，旧窗口向反方向滑出。
+class _CapsulePairTransition extends StatelessWidget {
+  const _CapsulePairTransition({
+    required this.animation,
+    required this.forward,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final bool forward;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        final value = animation.value;
+        final leaving = animation.status == AnimationStatus.reverse;
+        final direction = forward ? 1.0 : -1.0;
+        final shift = leaving
+            ? (value - 1) * 18 * direction
+            : (1 - value) * 18 * direction;
+        return Opacity(
+          opacity: value.clamp(0.0, 1.0),
+          child: Transform.translate(offset: Offset(shift, 0), child: child),
+        );
+      },
+    );
+  }
+}
+
+/// 单个栏目胶囊：选中态用主色容器高亮，未选中态只描边。
+class _FeedTabCapsule extends StatelessWidget {
+  const _FeedTabCapsule({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return PressSurface(
+      fill: selected ? scheme.primaryContainer : const Color(0x00000000),
+      side: selected
+          ? BorderSide.none
+          : BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.85)),
+      shape: styleShape(context, AppCorner.full, isFull: true),
+      foreground: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+      textStyle: AppTextStyle.subheadline.of(context).copyWith(
+        fontSize: 13,
+        height: 1.2,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      minimum: const BoxConstraints(minHeight: 32),
+      pressScale: 0.95,
+      onPressed: onTap,
+      child: Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
+/// 折叠模式展开后的全部栏目胶囊行（横向滚动）。
+class _FeedTabCapsuleList extends StatelessWidget {
+  const _FeedTabCapsuleList({
     required this.tabs,
     required this.selected,
     required this.onSelect,
     required this.onReselected,
-    this.onCompose,
   });
 
   final List<FeedTabSelection> tabs;
   final FeedTabSelection selected;
   final ValueChanged<FeedTabSelection> onSelect;
   final VoidCallback onReselected;
-  final VoidCallback? onCompose;
-
-  @override
-  State<_FeedTabDropdown> createState() => _FeedTabDropdownState();
-}
-
-class _FeedTabDropdownState extends State<_FeedTabDropdown> {
-  final _anchorKey = GlobalKey();
-  OverlayEntry? _entry;
-
-  @override
-  void dispose() {
-    _close();
-    super.dispose();
-  }
-
-  void _close() {
-    _entry?.remove();
-    _entry = null;
-  }
-
-  void _open() {
-    if (_entry != null) {
-      _close();
-      return;
-    }
-    final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    final origin = box.localToGlobal(Offset.zero);
-    final anchor = box.size;
-    final screen = MediaQuery.sizeOf(context);
-    final direction = Directionality.of(context);
-    final level = SurfaceLevel.floatingOf(context.colorScheme);
-    const edge = 8.0;
-    final width = (anchor.width + 56).clamp(150.0, 220.0).toDouble();
-    final left = (origin.dx - edge).clamp(
-      edge,
-      (screen.width - width - edge).clamp(edge, screen.width - edge),
-    );
-    final spaceBelow = screen.height - (origin.dy + anchor.height) - edge - 4;
-    final spaceAbove = origin.dy - edge - 4;
-    final openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
-    final maxHeight =
-        (openUp ? spaceAbove : spaceBelow).clamp(120.0, 420.0).toDouble();
-    final top =
-        openUp ? origin.dy - maxHeight - 4 : origin.dy + anchor.height + 4;
-    final tabs = widget.tabs;
-    final selectedKey = widget.selected.key;
-
-    _entry = OverlayEntry(
-      builder: (_) => Directionality(
-        textDirection: direction,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: ModalBarrier(
-                color: const Color(0x00000000),
-                dismissible: true,
-                onDismiss: _close,
-              ),
-            ),
-            Positioned(
-              left: left,
-              top: top,
-              child: SurfaceScope(
-                level: level,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minWidth: width,
-                    maxWidth: width,
-                    maxHeight: maxHeight,
-                  ),
-                  child: HoboCard(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    pressScale: 1,
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // 非 M3 风格下「发微博」原在顶栏左侧，折叠后该位置让给栏目下拉，
-                          // 入口收进下拉顶部，顶栏右侧图标则完全保持原有尺寸与间距。
-                          if (widget.onCompose case final compose?)
-                            HoboRow(
-                              title: '发微博',
-                              leading: const GlyphIcon(HoboGlyphs.add, size: 20),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              onPressed: () {
-                                _close();
-                                compose();
-                              },
-                            ),
-                          if (widget.onCompose != null)
-                            Builder(
-                              builder: (menuContext) => Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 4,
-                                ),
-                                child: Container(
-                                  height: 1,
-                                  color: menuContext
-                                      .colorScheme
-                                      .outlineVariant
-                                      .withValues(alpha: 0.45),
-                                ),
-                              ),
-                            ),
-                          for (final tab in tabs)
-                            Builder(
-                              builder: (menuContext) {
-                                final isSelected = tab.key == selectedKey;
-                                return HoboRow(
-                                  title: tab.label,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  trailing: isSelected
-                                      ? GlyphIcon(
-                                          HoboGlyphs.check,
-                                          size: 18,
-                                          color: menuContext.colorScheme.primary,
-                                        )
-                                      : null,
-                                  onPressed: () {
-                                    _close();
-                                    if (isSelected) {
-                                      widget.onReselected();
-                                    } else {
-                                      widget.onSelect(tab);
-                                    }
-                                  },
-                                );
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    Overlay.of(context).insert(_entry!);
-  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
-    // 窄屏留给下拉的宽度不足时省略「微博」二字，保证「当前栏目 ▾」完整显示且不溢出；
-    // 右侧图标的尺寸与间距始终不动。
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showTitle = constraints.maxWidth >= 128;
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-            child: PressSurface(
-              key: _anchorKey,
-              fill: const Color(0x00000000),
-              shape: AppShape.all(context.corner(AppCorner.sm)),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              onPressed: _open,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (showTitle) ...[
-                    Text(
-                      '微博',
-                      maxLines: 1,
-                      style: AppTextStyle.pageTitle
-                          .of(context)
-                          .copyWith(color: scheme.onSurface),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 132),
-                      child: Text(
-                        widget.selected.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.subheadline.of(context).copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.primary,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  GlyphIcon(
-                    Glyphs.chevronDown,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
-              ),
-            ),
-          ),
+    return ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      itemCount: tabs.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 8),
+      itemBuilder: (context, index) {
+        final tab = tabs[index];
+        final isSelected = tab.key == selected.key;
+        return _FeedTabCapsule(
+          key: ValueKey('feed-tab-option-${tab.key}'),
+          label: tab.label,
+          selected: isSelected,
+          onTap: () {
+            if (isSelected) {
+              onReselected();
+            } else {
+              onSelect(tab);
+            }
+          },
         );
       },
     );

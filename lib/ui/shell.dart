@@ -414,7 +414,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           : const _GuestMePage(),
     ];
     final tabs = _TabCrossFadeHost(isM3: isM3, index: _index, children: pages);
-    final feedFab = isM3 && _index == 0
+    final feedFab = _index == 0
         ? FloatingActionButton(
             tooltip: '发微博（长按打开草稿箱）',
             onPressed: () async {
