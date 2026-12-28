@@ -1960,12 +1960,9 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
                 }
               });
             }
-            return AnimatedOpacity(
-              opacity: _largeLoaded ? 1 : 0,
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOut,
-              child: child,
-            );
+            // 图片帧就绪就直接显示；不要再从 opacity 0 淡入，否则打开/切换图片时
+            // 会先露出深色底，表现为一次黑色闪烁。
+            return child;
           },
           errorBuilder: (context, error, stack) {
             if (hasSeparateThumb) {
