@@ -50,7 +50,7 @@
       <div>
         <p class="badge">
           <span class="dot" aria-hidden="true"></span>
-          最新版本 <strong>v2.1.0</strong> · build 48
+          最新版本 <strong>v2.1.1</strong> · build 49
         </p>
         <h1>微博客户端，<br><span>换个做法</span>。</h1>
         <p class="hero-lead">
@@ -62,7 +62,7 @@
         <div class="hero-actions">
           <a class="btn btn--primary" href="https://github.com/ashshay/hobo/releases/latest">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
-            下载 v2.1.0
+            下载 v2.1.1
           </a>
           <a class="btn btn--ghost" href="https://github.com/ashshay/hobo">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 .5C5.73.5.99 5.24.99 11.5c0 4.86 3.15 8.98 7.52 10.44.55.1.75-.24.75-.53v-1.86c-3.06.67-3.7-1.47-3.7-1.47-.5-1.27-1.23-1.61-1.23-1.61-1-.68.08-.67.08-.67 1.11.08 1.7 1.14 1.7 1.14.99 1.69 2.6 1.2 3.23.92.1-.72.39-1.2.7-1.48-2.44-.28-5.01-1.22-5.01-5.45 0-1.2.43-2.19 1.14-2.96-.12-.28-.5-1.4.1-2.92 0 0 .93-.3 3.05 1.13a10.5 10.5 0 0 1 2.77-.37c.94 0 1.89.13 2.78.37 2.11-1.43 3.04-1.13 3.04-1.13.6 1.52.22 2.64.11 2.92.71.77 1.14 1.76 1.14 2.96 0 4.24-2.58 5.17-5.03 5.44.4.34.75 1.01.75 2.04v3.02c0 .3.2.64.76.53a11.01 11.01 0 0 0 7.51-10.44C23.01 5.24 18.27.5 12 .5Z"/></svg>
@@ -202,8 +202,8 @@
             <strong>前往 Releases 下载对应安装包</strong>
             <p>
               打开 <a href="https://github.com/ashshay/hobo/releases/latest">Releases 页面</a>：
-              Android 手机推荐下载体积更小的 <code>hobo-2.1.0-arm64.apk</code>，平板 / 32 位设备 / 模拟器选择 <code>hobo-2.1.0-universal.apk</code>；
-              iOS 下载 <code>Hobo-2.1.0-48-unsigned.ipa</code>。
+              Android 手机推荐下载体积更小的 <code>hobo-2.1.1-arm64.apk</code>，平板 / 32 位设备 / 模拟器选择 <code>hobo-2.1.1-universal.apk</code>；
+              iOS 下载 <code>Hobo-2.1.1-49-unsigned.ipa</code>。
             </p>
           </li>
           <li>
@@ -221,12 +221,12 @@
         </ol>
 
         <aside class="panel">
-          <h3>这一版的包（v2.1.0）</h3>
+          <h3>这一版的包（v2.1.1）</h3>
           <dl class="spec">
-            <dt>版本</dt><dd>2.1.0（build 48）</dd>
-            <dt>Android ARM64</dt><dd><code>hobo-2.1.0-arm64.apk</code> · 23.1 MB · 主流手机推荐 · Android 7.0+</dd>
-            <dt>Android 通用</dt><dd><code>hobo-2.1.0-universal.apk</code> · 64.0 MB · 全 ABI（arm64 / armv7 / x86_64）</dd>
-            <dt>iOS / iPadOS</dt><dd><code>Hobo-2.1.0-48-unsigned.ipa</code> · CI 自动构建未签名包</dd>
+            <dt>版本</dt><dd>2.1.1（build 49）</dd>
+            <dt>Android ARM64</dt><dd><code>hobo-2.1.1-arm64.apk</code> · 23.2 MB · 主流手机推荐 · Android 7.0+</dd>
+            <dt>Android 通用</dt><dd><code>hobo-2.1.1-universal.apk</code> · 64.3 MB · 全 ABI（arm64 / armv7 / x86_64）</dd>
+            <dt>iOS / iPadOS</dt><dd><code>Hobo-2.1.1-49-unsigned.ipa</code> · CI 自动构建未签名包</dd>
             <dt>包名 / Bundle ID</dt><dd><code>com.hobo.app</code></dd>
             <dt>Android 签名</dt><dd>debug keystore（仅供测试与自装）</dd>
           </dl>
@@ -237,7 +237,7 @@
           </p>
           <h3>Android 用 adb 安装</h3>
           <pre class="code"><code><span class="c"># 下载后直接覆盖安装</span>
-adb install -r hobo-2.1.0-arm64.apk</code></pre>
+          adb install -r hobo-2.1.1-arm64.apk</code></pre>
         </aside>
       </div>
     </div>
@@ -252,6 +252,15 @@ adb install -r hobo-2.1.0-arm64.apk</code></pre>
       </div>
 
       <ol class="log">
+        <li>
+          <h3>2.1.1 <time>2026-12-28</time></h3>
+          <ul>
+            <li><strong>折叠模式顶栏改为双胶囊指示器</strong>：去掉「微博」字样，显示当前栏目（高亮）与下一个栏目两个胶囊，点下一个即切换并前移高亮、再补下一个顺序胶囊（首尾循环）；右侧 ▾ 原地展开全部栏目，带切换 / 展开动画，下滑自动收起。</li>
+            <li><strong>issue #31 十项功能</strong>：微博展示风格（卡片 / 扁平）、智能刷新率 120Hz、列表操作栏收紧、系统通知 + WorkManager 后台补拉、未读角标、九图折叠、通知精确定位、编辑历史文本 / 图片差异、详情收藏实心书签与隐藏重复话题卡等。</li>
+            <li><strong>升级行为</strong>：本版首次启动会把「栏目展示方式」强制设为折叠（之后可切回平铺）；首页底部新增发微博 FAB，顶部旧入口移除。</li>
+            <li><strong>致歉</strong>：最近几版更新过于频繁，部分问题测试不够充分就发了出去，非常抱歉；后续会尽量把验证做足再发版。</li>
+          </ul>
+        </li>
         <li>
           <h3>2.1.0 <time>2026-12-28</time></h3>
           <ul>

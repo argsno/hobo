@@ -1,4 +1,4 @@
-# Hobo v2.1.0（build 49）更新日志
+# Hobo v2.1.1（build 49）更新日志
 
 > **致歉**：最近几版更新过于频繁，部分问题在测试不够充分的情况下就发了出去，给大家带来困扰和不便，非常抱歉。这一版发布前补做了静态分析、全量测试与模拟器实测，之后也会尽量把验证做足再发版，减少不必要的反复更新。
 
@@ -42,10 +42,10 @@
 
 ## 安装包与校验
 
-- **Android ARM64 精简包**：`hobo-2.1.0-arm64.apk`（`arm64-v8a`，`build 49`，`23.2 MB` / `24,359,125 bytes`）
-  - SHA-256：`f9f4427e0466496ad2b5486a1341e9ed67cffb2a5c41decc39c0b4e8a03521c6`
-- **Android 通用包**：`hobo-2.1.0-universal.apk`（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`build 49`，`64.3 MB` / `67,451,751 bytes`）
-  - SHA-256：`239eb001d11afd49f073c3a8c4545c81d60d1387038fd2e0e9363c96832ffefb`
+- **Android ARM64 精简包**：`hobo-2.1.1-arm64.apk`（`arm64-v8a`，`build 49`，`23.2 MB` / `24,359,121 bytes`）
+  - SHA-256：`5c34eb41861105c2f29d7519002dbf892d13a0fb925846ad10989218e56f8d2e`
+- **Android 通用包**：`hobo-2.1.1-universal.apk`（`arm64-v8a` / `armeabi-v7a` / `x86_64`，`build 49`，`64.3 MB` / `67,451,747 bytes`）
+  - SHA-256：`380e101f90cc985b08f07bcf1105f7916e8d821e040a42293e8abb5dfa8e2fff`
 - **iOS / iPadOS 未签名包**：由 GitHub Actions `macos-15` 自动构建并挂接至本 Release，校验值见 `.sha256` 附件。
 
 > Android 两个安装包使用相同的 `versionCode = 49`，均为 debug 签名仅供测试与自装；可覆盖 build 48 直接升级，登录态与设置保留。

@@ -664,7 +664,7 @@ class Settings extends ChangeNotifier {
     _feedTabLayout = FeedTabLayout.fromKey(
       _readStringOrNull('feed_tab_layout'),
     );
-    // v2.1.0（build 49）把折叠顶栏改成双胶囊指示器：本次更新后首次启动统一强制为折叠，
+    // v2.1.1（build 49）把折叠顶栏改成双胶囊指示器：本次更新后首次启动统一强制为折叠，
     // 让所有用户都能看到新版顶栏；之后仍可在「设置 → 浏览 → 栏目展示方式」切回平铺。
     const forcedFoldedKey = 'feed_tab_layout_forced_folded_v49';
     if (!_readBool(forcedFoldedKey, false)) {
