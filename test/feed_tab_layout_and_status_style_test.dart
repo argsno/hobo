@@ -79,7 +79,7 @@ void main() {
   });
 
   test('栏目展示方式与微博展示风格默认与持久化', () async {
-    expect(settings.feedTabLayout, FeedTabLayout.flat);
+    expect(settings.feedTabLayout, FeedTabLayout.folded);
     expect(settings.statusDisplayStyle, StatusDisplayStyle.card);
     expect(FeedTabLayout.fromKey('folded'), FeedTabLayout.folded);
     expect(StatusDisplayStyle.fromKey('flat'), StatusDisplayStyle.flat);
@@ -94,6 +94,20 @@ void main() {
     expect(reloaded.statusDisplayStyle, StatusDisplayStyle.flat);
     expect(reloaded.foldedFeedTabs, isTrue);
     expect(reloaded.flatStatusStyle, isTrue);
+  });
+
+  test('升级到 build 49 后首次启动强制折叠，之后仍可切回平铺', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('feed_tab_layout', 'flat');
+    await prefs.remove('feed_tab_layout_forced_folded_v49');
+
+    final migrated = Settings(prefs);
+    expect(migrated.feedTabLayout, FeedTabLayout.folded);
+    expect(prefs.getString('feed_tab_layout'), 'folded');
+
+    migrated.applyFeedTabLayout(FeedTabLayout.flat);
+    final reloaded = Settings(await SharedPreferences.getInstance());
+    expect(reloaded.feedTabLayout, FeedTabLayout.flat);
   });
 
   testWidgets('设置-浏览里两个新设置项可切换', (tester) async {

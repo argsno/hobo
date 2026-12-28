@@ -1133,10 +1133,7 @@ class _FeedTabSwitcherState extends State<_FeedTabSwitcher> {
           switchOutCurve: Curves.easeInCubic,
           layoutBuilder: (currentChild, previousChildren) => Stack(
             alignment: Alignment.centerLeft,
-            children: [
-              ...previousChildren,
-              if (currentChild != null) currentChild,
-            ],
+            children: [...previousChildren, ?currentChild],
           ),
           transitionBuilder: (child, animation) => _CapsulePairTransition(
             animation: animation,
