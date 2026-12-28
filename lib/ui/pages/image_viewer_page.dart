@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart' show VelocityTracker, kTouchSlop;
 import 'package:flutter/services.dart';
@@ -1940,28 +1940,6 @@ class _ProgressiveViewerImageState extends State<_ProgressiveViewerImage> {
     final baseStack = Stack(
       fit: StackFit.expand,
       children: [
-        // 先铺一张模糊的低清缩略图，高清就绪后再交叉淡入；切换图片时不再出现
-        // 任何进度条 / 百分比 / 菊花。
-        if (hasSeparateThumb)
-          AnimatedOpacity(
-            opacity: _largeLoaded ? 0 : 1,
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOut,
-            child: ClipRect(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: Transform.scale(
-                  scale: 1.06,
-                  child: RemoteImage(
-                    url: widget.thumbUrl,
-                    fit: widget.fit,
-                    placeholderColor: const Color(0xFF111111),
-                    filterQuality: FilterQuality.medium,
-                  ),
-                ),
-              ),
-            ),
-          ),
         Image(
           image: HoboNetworkImage(largeUrl, headers: _headersFor(largeUrl)),
           fit: widget.fit,

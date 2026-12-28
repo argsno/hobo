@@ -8,7 +8,7 @@
 
 采用 `prism_ui` 液态玻璃设计语言，Flutter 编写，无遥测、无中转，所有账号凭据只存在你自己的设备本地。
 
-[🌐 项目主页](https://ashshay.github.io/hobo/) · [📦 下载最新版 v2.0.9](https://github.com/ashshay/hobo/releases/latest) · [📝 更新日志](docs/release-notes-v2.0.9.md)
+[🌐 项目主页](https://ashshay.github.io/hobo/) · [📦 下载最新版 v2.1.0](https://github.com/ashshay/hobo/releases/latest) · [📝 更新日志](docs/release-notes-v2.1.0.md)
 
 </div>
 
@@ -20,8 +20,8 @@
 
 ## 好用的功能都在这
 
-- **✨ v2.0.9 清晰长图、双页发现、关注流/登录修复与看图淡入（新增）**
-  生成长图改为固定 1080px 宽、按条带流式导出，超长海报不再因高度被降采样；发现页用胶囊把「热搜 / 推荐博文」分成两页，搜索历史整段可折叠；关注流修复续页游标、续看快照与空页判定，并优先走严格按时间的 `friendstimeline`；登录态补全 ALC/ALF 等 Cookie 域并接入基于 ALC 的静默续期（旧登录态需重新登录一次）；看图切换去掉进度条，改为模糊缩略图占位后高清淡入；修复 Prism 主题下弹窗按钮长按后拖出仍保持按下态的问题。
+- **✨ v2.1.0 看图切换去模糊、关注流/登录修复（新增）**
+  看图切换删除模糊缩略图遮罩，高清加载完成前只留深色底，不再出现模糊层、进度条或百分比；同时包含 2.0.9 的关注流续页游标/快照/空页修复与严格按时间的 `friendstimeline`、登录态 ALC/ALF 域补全与静默续期（旧登录态需重新登录一次）、超长图流式导出、发现页双胶囊与搜索历史折叠。
 
 - **✨ MD Glass 2.0 与 v2.0.5 体验打磨（新增）**
   支持 Prism / Material 3 双设计语言、预测性返回与原生返回桌面动画（「退出前二次确认」默认关，开启后首次返回提示「再次返回以回到桌面」）；详情页「评论 / 转发 / 赞」胶囊独立整宽不跳动，收藏与 `…` 并入排序行；新增搜索排序（综合/最新/最热）、首页栏目拖动排序与「原创」流、下拉刷新保留旧内容与新微博分隔条、屏蔽转发/推广外链与命中统计及 JSON 导入导出、蜂窝省流/无图模式、头条文章原生阅读页、带图评论、删除自己评论、搜 TA 的微博、视频横滑定位/双击播停/全屏锁/单视频循环/Android PiP、看图下载进度与系统原生分享（微博/图片/长图）、本地 JSON 备份与恢复（不含 Cookie）、Android 深链与桌面快捷方式（兼容双图标 alias），以及默认关闭的剪贴板微博链接检测。
@@ -97,14 +97,14 @@
 
 **Android**
 
-- **通用包** `hobo-2.0.9-universal.apk`：包含 `arm64-v8a` / `armeabi-v7a` / `x86_64` 三套 ABI 与完整 Dart AOT，平板、32 位设备与模拟器都能直接装。
-- **ARM64 精简包** `hobo-2.0.9-arm64.apk`：仅含 `arm64-v8a`，适合绝大多数现代安卓手机，体积更小（内建更新器会自动按设备 ABI 优先选此包）。
+- **通用包** `hobo-2.1.0-universal.apk`：包含 `arm64-v8a` / `armeabi-v7a` / `x86_64` 三套 ABI 与完整 Dart AOT，平板、32 位设备与模拟器都能直接装。
+- **ARM64 精简包** `hobo-2.1.0-arm64.apk`：仅含 `arm64-v8a`，适合绝大多数现代安卓手机，体积更小（内建更新器会自动按设备 ABI 优先选此包）。
 - 系统要求：Android 7.0（API 24）及以上，包名 `com.hobo.app`，可与官方微博、Cobo 等客户端并存。
 - 说明：发布包目前使用 debug 签名仅供测试与自装，正式分发请自行换签名；旧版测试包可直接覆盖升级，登录态与设置保留。
 
 **iOS / iPadOS（未签名 IPA）**
 
-- **未签名安装包**：`Hobo-2.0.9-47-unsigned.ipa`（由 GitHub Actions `macos-15` 自动构建并挂接至 Release，详见 [Releases 页面](https://github.com/ashshay/hobo/releases/latest)）；支持 iPhone 与 iPad（arm64，iOS 15.0+），Bundle ID `com.hobo.app`，未上架 App Store。
+- **未签名安装包**：`Hobo-2.1.0-48-unsigned.ipa`（由 GitHub Actions `macos-15` 自动构建并挂接至 Release，详见 [Releases 页面](https://github.com/ashshay/hobo/releases/latest)）；支持 iPhone 与 iPad（arm64，iOS 15.0+），Bundle ID `com.hobo.app`，未上架 App Store。
 - 安装方式（需自签或侧载）：
   - **TrollStore**（系统版本支持时）：直接导入安装，无有效期限制；
   - **Sideloadly / AltStore / SideStore**：使用免费 Apple ID 签名安装（7 天续签）；
