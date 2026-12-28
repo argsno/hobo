@@ -14,6 +14,7 @@ import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 import 'data/store.dart';
+import 'data/unread_badges.dart';
 import 'ui/chrome.dart';
 import 'ui/hue_cycle.dart';
 import 'ui/localizations.dart';
@@ -330,6 +331,15 @@ class _HoboAppState extends State<HoboApp> {
             repo: widget.repo,
             settings: widget.settings,
             store: widget.store,
+          ),
+        ),
+        // 消息未读角标：底栏「消息」与消息页顶栏四栏共用，@我 / 私信未读在这里取。
+        ChangeNotifierProvider<UnreadBadges>(
+          create: (context) => UnreadBadges(
+            repo: widget.repo,
+            settings: widget.settings,
+            store: widget.store,
+            notices: context.read<NoticeCenter>(),
           ),
         ),
         ChangeNotifierProvider<ChromeController>(

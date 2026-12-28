@@ -54,8 +54,53 @@ import 'widgets/copy_dialog.dart';
 import 'widgets/image_actions.dart';
 import 'widgets/video_actions.dart';
 
-void openStatus(BuildContext context, Status status) {
-  openStatusById(context, status.id, status.mid, status: status);
+void openStatus(
+  BuildContext context,
+  Status status, {
+  bool focusComments = false,
+  String? focusCommentId,
+  String? focusRootCommentId,
+}) {
+  openStatusById(
+    context,
+    status.id,
+    status.mid,
+    status: status,
+    focusComments: focusComments,
+    focusCommentId: focusCommentId,
+    focusRootCommentId: focusRootCommentId,
+  );
+}
+
+/// 打开微博详情并直接落在评论区（列表里点「评论」走这里）。
+void openStatusComments(BuildContext context, Status status) =>
+    openStatus(context, status, focusComments: true);
+
+/// 打开微博详情并定位到某一条评论（消息页点评论通知走这里）。
+///
+/// 目标是楼中楼回复时传 [rootCommentId]：直接打开该楼层的楼中楼并定位到
+/// 这条回复，不再先垫一层微博详情（返回一次就回到来源页）。
+void openStatusComment(
+  BuildContext context,
+  Status status,
+  String commentId, {
+  String rootCommentId = '',
+}) {
+  if (rootCommentId.isNotEmpty && rootCommentId != '0') {
+    openReplies(
+      context,
+      statusId: status.id,
+      mid: status.mid,
+      // 通知里只有回复本身，没有所属楼层的内容；先放个占位，楼中楼页
+      // 自己回源把楼层评论补全。
+      comment: Comment(id: rootCommentId),
+      authorId: status.user?.id ?? '',
+      focusReplyId: commentId,
+      resolveRoot: true,
+    );
+    return;
+  }
+  openStatus(context, status, focusCommentId: commentId);
 }
 
 /// 微博详情：平板双栏时进右栏，手机整页推入。
@@ -68,6 +113,9 @@ void openStatusById(
   String mid, {
   Status? status,
   Draft? initialDraft,
+  bool focusComments = false,
+  String? focusCommentId,
+  String? focusRootCommentId,
 }) {
   if (id.isEmpty) return;
   openDetail(
@@ -77,6 +125,9 @@ void openStatusById(
       mid: mid,
       status: status,
       initialDraft: initialDraft,
+      focusComments: focusComments,
+      focusCommentId: focusCommentId,
+      focusRootCommentId: focusRootCommentId,
     ),
     selection: id,
   );
@@ -540,6 +591,8 @@ void openReplies(
   required String mid,
   required Comment comment,
   String authorId = '',
+  String? focusReplyId,
+  bool resolveRoot = false,
 }) {
   openDetail(
     context,
@@ -548,6 +601,8 @@ void openReplies(
       mid: mid,
       comment: comment,
       authorId: authorId,
+      focusReplyId: focusReplyId,
+      resolveRoot: resolveRoot,
     ),
     selection: comment.id,
   );

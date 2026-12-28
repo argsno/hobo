@@ -641,6 +641,7 @@ class _FeedPageState extends State<FeedPage>
       :visibleSignature,
       :nearbySignature,
       :nearbyLabel,
+      :feedTabLayout
     ) = context.select<
       Settings,
       ({
@@ -648,6 +649,7 @@ class _FeedPageState extends State<FeedPage>
         String visibleSignature,
         String nearbySignature,
         String nearbyLabel,
+        FeedTabLayout feedTabLayout,
       })
     >(
       (s) => (
@@ -662,6 +664,7 @@ class _FeedPageState extends State<FeedPage>
         nearbyLabel: s.nearbyCustom && s.nearbyPlaceName.isNotEmpty
             ? '当前城市：${s.nearbyPlaceName}'
             : '默认位置（上海）',
+        feedTabLayout: s.feedTabLayout,
       ),
     );
     if (_nearbySignature != null && _nearbySignature != nearbySignature) {
@@ -720,8 +723,13 @@ class _FeedPageState extends State<FeedPage>
     final topPadding = MediaQuery.paddingOf(context).top;
     final isM3 = context.isM3;
     final toolbarHeight = isM3 ? m3ToolbarHeight : _toolbarHeight;
+    final foldedTabs = feedTabLayout == FeedTabLayout.folded;
+    // 折叠时顶栏左侧换成「微博 · 当前栏目 ▾」下拉入口，右侧图标保持原有尺寸与间距；
+    // 左侧下拉可收缩以吸收窄屏空间，避免 Row 溢出出现黄黑条纹。
     // 顶栏与栏目胶囊/FilterChip 合成一整块：隐藏时一起滑走，不留遮罩盖在信息流上。
-    final headerHeight = topPadding + toolbarHeight + _tabsHeight;
+    // 折叠时栏目区收进顶栏「微博」处的下拉框，不再占一行高度。
+    final headerHeight =
+        topPadding + toolbarHeight + (foldedTabs ? 0.0 : _tabsHeight);
     final headerContent = Padding(
       padding: EdgeInsets.only(top: topPadding),
       child: Column(
@@ -732,7 +740,22 @@ class _FeedPageState extends State<FeedPage>
             child: Row(
               children: [
                 const SizedBox(width: 16),
-                if (isM3)
+                if (foldedTabs)
+                  // 折叠时由 Expanded 独占左侧剩余空间，不再用 Spacer：
+                  // 否则 Flexible 收缩后的空间不会回补给 Spacer，右侧图标整体左移、右边留白。
+                  Expanded(
+                    child: _FeedTabDropdown(
+                      tabs: tabs,
+                      selected: selected,
+                      onSelect: _select,
+                      onCompose: isM3 ? null : _compose,
+                      onReselected: () {
+                        context.read<ChromeController>().setHidden(false);
+                        unawaited(_handleHomeTop());
+                      },
+                    ),
+                  )
+                else if (isM3)
                   Text(
                     '微博',
                     style: AppTextStyle.pageTitle
@@ -748,7 +771,7 @@ class _FeedPageState extends State<FeedPage>
                       icon: const GlyphIcon(HoboGlyphs.add, size: 22, fill: 1),
                     ),
                   ),
-                const Spacer(),
+                if (!foldedTabs) const Spacer(),
                 PressScale(
                   scale: 0.88,
                   child: IconButton(
@@ -793,6 +816,7 @@ class _FeedPageState extends State<FeedPage>
               ],
             ),
           ),
+          if (!foldedTabs)
           SizedBox(
             height: _tabsHeight,
             child: isM3
@@ -962,6 +986,9 @@ class _FeedPageState extends State<FeedPage>
             ),
           ]
         : const <Widget>[];
+    final side = context.select<Settings, bool>((s) => s.flatStatusStyle)
+        ? 10.0
+        : 16.0;
     return StatusList(
       key: ValueKey('feed-${tab.key}'),
       controller: _controllerFor(tab),
@@ -970,9 +997,9 @@ class _FeedPageState extends State<FeedPage>
       leading: leading,
       dockInset: true,
       padding: EdgeInsets.fromLTRB(
-        16,
+        side,
         headerHeight + 8,
-        16,
+        side,
         pageBottomInset(context),
       ),
       emptyTitle: tab.item == FeedTabItem.nearby
@@ -994,6 +1021,8 @@ class _FeedPageState extends State<FeedPage>
       },
       lastReadBeforeId: _lastReadMarkers[tab.key],
       onOpenStatus: (status) => openStatus(context, status),
+      // 点操作栏「评论」：进详情并直接落到评论区。
+      onOpenComments: (status) => openStatusComments(context, status),
       onOpenUser: (user) => openUser(context, user),
       onOpenImage: (pics, index) =>
           openImages(context, pics: pics, index: index),
@@ -1002,6 +1031,235 @@ class _FeedPageState extends State<FeedPage>
       onOpenArticle: (article) => openArticle(context, article),
       onEditHistory: (status) => openStatusEditHistory(context, status),
       onLongPressStatus: (status) => showStatusActions(context, status),
+    );
+  }
+}
+
+/// 折叠模式下的顶栏栏目下拉框：在「微博」处显示当前筛选范围，点按原地弹出列表。
+/// 选项直接复用首页 [_FeedPageState._tabsFor] 的结果，和「微博页栏目」选择完全一致。
+class _FeedTabDropdown extends StatefulWidget {
+  const _FeedTabDropdown({
+    required this.tabs,
+    required this.selected,
+    required this.onSelect,
+    required this.onReselected,
+    this.onCompose,
+  });
+
+  final List<FeedTabSelection> tabs;
+  final FeedTabSelection selected;
+  final ValueChanged<FeedTabSelection> onSelect;
+  final VoidCallback onReselected;
+  final VoidCallback? onCompose;
+
+  @override
+  State<_FeedTabDropdown> createState() => _FeedTabDropdownState();
+}
+
+class _FeedTabDropdownState extends State<_FeedTabDropdown> {
+  final _anchorKey = GlobalKey();
+  OverlayEntry? _entry;
+
+  @override
+  void dispose() {
+    _close();
+    super.dispose();
+  }
+
+  void _close() {
+    _entry?.remove();
+    _entry = null;
+  }
+
+  void _open() {
+    if (_entry != null) {
+      _close();
+      return;
+    }
+    final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final origin = box.localToGlobal(Offset.zero);
+    final anchor = box.size;
+    final screen = MediaQuery.sizeOf(context);
+    final direction = Directionality.of(context);
+    final level = SurfaceLevel.floatingOf(context.colorScheme);
+    const edge = 8.0;
+    final width = (anchor.width + 56).clamp(150.0, 220.0).toDouble();
+    final left = (origin.dx - edge).clamp(
+      edge,
+      (screen.width - width - edge).clamp(edge, screen.width - edge),
+    );
+    final spaceBelow = screen.height - (origin.dy + anchor.height) - edge - 4;
+    final spaceAbove = origin.dy - edge - 4;
+    final openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    final maxHeight =
+        (openUp ? spaceAbove : spaceBelow).clamp(120.0, 420.0).toDouble();
+    final top =
+        openUp ? origin.dy - maxHeight - 4 : origin.dy + anchor.height + 4;
+    final tabs = widget.tabs;
+    final selectedKey = widget.selected.key;
+
+    _entry = OverlayEntry(
+      builder: (_) => Directionality(
+        textDirection: direction,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ModalBarrier(
+                color: const Color(0x00000000),
+                dismissible: true,
+                onDismiss: _close,
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              child: SurfaceScope(
+                level: level,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: width,
+                    maxWidth: width,
+                    maxHeight: maxHeight,
+                  ),
+                  child: HoboCard(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    pressScale: 1,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // 非 M3 风格下「发微博」原在顶栏左侧，折叠后该位置让给栏目下拉，
+                          // 入口收进下拉顶部，顶栏右侧图标则完全保持原有尺寸与间距。
+                          if (widget.onCompose case final compose?)
+                            HoboRow(
+                              title: '发微博',
+                              leading: const GlyphIcon(HoboGlyphs.add, size: 20),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              onPressed: () {
+                                _close();
+                                compose();
+                              },
+                            ),
+                          if (widget.onCompose != null)
+                            Builder(
+                              builder: (menuContext) => Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                child: Container(
+                                  height: 1,
+                                  color: menuContext
+                                      .colorScheme
+                                      .outlineVariant
+                                      .withValues(alpha: 0.45),
+                                ),
+                              ),
+                            ),
+                          for (final tab in tabs)
+                            Builder(
+                              builder: (menuContext) {
+                                final isSelected = tab.key == selectedKey;
+                                return HoboRow(
+                                  title: tab.label,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  trailing: isSelected
+                                      ? GlyphIcon(
+                                          HoboGlyphs.check,
+                                          size: 18,
+                                          color: menuContext.colorScheme.primary,
+                                        )
+                                      : null,
+                                  onPressed: () {
+                                    _close();
+                                    if (isSelected) {
+                                      widget.onReselected();
+                                    } else {
+                                      widget.onSelect(tab);
+                                    }
+                                  },
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    Overlay.of(context).insert(_entry!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    // 窄屏留给下拉的宽度不足时省略「微博」二字，保证「当前栏目 ▾」完整显示且不溢出；
+    // 右侧图标的尺寸与间距始终不动。
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showTitle = constraints.maxWidth >= 128;
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+            child: PressSurface(
+              key: _anchorKey,
+              fill: const Color(0x00000000),
+              shape: AppShape.all(context.corner(AppCorner.sm)),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              onPressed: _open,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showTitle) ...[
+                    Text(
+                      '微博',
+                      maxLines: 1,
+                      style: AppTextStyle.pageTitle
+                          .of(context)
+                          .copyWith(color: scheme.onSurface),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 132),
+                      child: Text(
+                        widget.selected.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.subheadline.of(context).copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  GlyphIcon(
+                    Glyphs.chevronDown,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

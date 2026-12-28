@@ -194,4 +194,61 @@ void main() {
 
     controller.dispose();
   });
+
+  testWidgets('扁平列表：「新增 X 条」提示出现时不显示上一条底部的分隔线', (tester) async {
+    settings.applyStatusDisplayStyle(StatusDisplayStyle.flat);
+    final controller = FeedController(
+      (cursor, {required force}) async => const FeedPage([], null),
+    );
+    controller.restore([_status('s1', '第一条'), _status('s2', '第二条')]);
+    controller.newItemsDividerBeforeId = 's2';
+    controller.lastNewCount = 1;
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: settings),
+          Provider.value(value: store),
+          ChangeNotifierProvider.value(value: tags),
+          ChangeNotifierProvider.value(value: repo),
+        ],
+        child: PrismApp(
+          theme: hoboTheme(brightness: Brightness.light, accentArgb: 0),
+          localizationsDelegates: HoboUiLocalizations.delegates,
+          supportedLocales: const [Locale('zh', 'CN')],
+          locale: const Locale('zh', 'CN'),
+          builder: (context, inner) => ViewScope(
+            size: MediaQuery.sizeOf(context),
+            isMobile: true,
+            child: inner ?? const SizedBox.shrink(),
+          ),
+          home: SizedBox(
+            height: 700,
+            child: StatusList(
+              controller: controller,
+              padding: const EdgeInsets.all(16),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('新增 1 条 · 以下是上次看到的内容'), findsOneWidget);
+    final cards = tester
+        .widgetList<StatusCard>(find.byType(StatusCard))
+        .toList();
+    expect(cards[0].showFlatDivider, isFalse, reason: '提示上方那条的底线应隐藏');
+    expect(cards[1].showFlatDivider, isTrue, reason: '其他条目的底线保留');
+    final flatDividers = find.byWidgetPredicate(
+      (widget) =>
+          widget is DecoratedBox &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration as BoxDecoration).border?.top.width == 0.8,
+    );
+    expect(flatDividers, findsOneWidget);
+
+    controller.dispose();
+  });
 }

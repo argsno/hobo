@@ -40,6 +40,12 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // Room / WorkManager 的反射入口需要额外 keep 规则，否则 R8 会裁掉
+            // WorkDatabase_Impl 的构造器导致启动崩溃（见 proguard-rules.pro）。
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
@@ -56,4 +62,7 @@ flutter {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+
+    // 后台定时补拉通知（应用被杀后也能定期检查新评论 / 新赞）。
+    implementation("androidx.work:work-runtime:2.9.1")
 }

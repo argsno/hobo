@@ -1,11 +1,13 @@
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../data/font_scale.dart';
 import '../../data/html_text.dart';
 import '../../data/links.dart';
 import '../../data/models.dart';
+import '../../data/settings.dart';
 import '../../data/super_topic_id.dart';
 import '../font_tuning.dart';
 import '../theme.dart';
@@ -94,6 +96,7 @@ class StatusCard extends StatelessWidget {
     this.onEditHistory,
     this.onQuotedEditHistory,
     this.showActions = true,
+    this.showFlatDivider = true,
     this.showTopBadge = false,
     this.detail = false,
     this.selected = false,
@@ -132,6 +135,10 @@ class StatusCard extends StatelessWidget {
   /// 点击转发块里的「已编辑」标签查看原博编辑历史。
   final ValueChanged<Status>? onQuotedEditHistory;
   final bool showActions;
+
+  /// 扁平列表态卡片底部是否画细分隔线：下一条前面若自带分隔提示
+  /// （「新增 X 条」「上次刷到这里」），隐藏这里的线避免视觉重复。
+  final bool showFlatDivider;
   final bool showTopBadge;
   final bool detail;
 
@@ -161,17 +168,21 @@ class StatusCard extends StatelessWidget {
       hiddenSuperTopicId,
       extra: webCardTopic,
     );
-    final displayWebCard = webCardTopic == null ? status.webCard : null;
+    final rawWebCard = webCardTopic == null ? status.webCard : null;
+    // 带话题的微博偶尔附带一张标题就是 `#话题#`、指向 m.weibo.cn 的链接卡，
+    // 话题在正文里已可点，这张卡重复出现在正文与操作栏之间，直接隐藏。
+    final displayWebCard = _isTopicLinkCard(rawWebCard) ? null : rawWebCard;
     final hasBottomMeta =
         (status.visibility != null && !status.visibility!.isPublic) ||
         status.poiName.isNotEmpty ||
         (status.isVote && !detail);
-    return HoboCard(
-      onPressed: onOpen,
-      onLongPress: onLongPress,
-      padding: const EdgeInsets.all(16),
-      selected: selected || highlighted,
-      child: Column(
+    var flat = false;
+    try {
+      flat = context.select<Settings, bool>((s) => s.flatStatusStyle);
+    } on Object {
+      // 独立预览 / 单测里可能没注入 Settings，回退默认卡片风格。
+    }
+    final content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (status.isFastRepost) ...[
@@ -194,7 +205,13 @@ class StatusCard extends StatelessWidget {
             ),
           ],
           if (edge.segments.isNotEmpty) ...[
-            SizedBox(height: superTopics.isNotEmpty ? 6 : 8),
+            SizedBox(
+              height: flat
+                  ? 10
+                  : superTopics.isNotEmpty
+                  ? 6
+                  : 8,
+            ),
             _CollapsibleWeiboText(
               html: status.textHtml,
               segments: edge.segments,
@@ -202,8 +219,8 @@ class StatusCard extends StatelessWidget {
               style: context.tuneText(
                 AppTextStyle.body,
                 FontCategory.body,
-                fontSize: 16,
-                height: 1.42,
+                fontSize: flat ? 16.5 : 16,
+                height: flat ? 1.5 : 1.42,
                 color: context.colorScheme.onSurface,
               ),
               collapsedMaxLines: detail ? 400 : 10,
@@ -273,6 +290,9 @@ class StatusCard extends StatelessWidget {
               onImage: onImage,
               onLongPressImage: onLongPressImage,
               onVideo: onVideo,
+              // 列表里超过九张只摆九宫格，第九张写 `+N`，点它进详情看全部。
+              maxVisiblePics: detail ? null : 9,
+              onOpenOverflow: detail ? null : onOpen,
             ),
           ],
           if (status.bigPic != null) ...[
@@ -354,16 +374,30 @@ class StatusCard extends StatelessWidget {
             if (quotedBlocked)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: ShapeDecoration(
-                  color: context.colorScheme.surfaceContainerHigh.withValues(
-                    alpha: 0.45,
-                  ),
-                  shape: AppShape.all(context.corner(AppCorner.md)),
-                ),
+                padding: flat
+                    ? const EdgeInsets.all(12)
+                    : const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                decoration: flat
+                    ? ShapeDecoration(
+                        color: context.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: AppRadius.all(12),
+                          side: BorderSide(
+                            color: context.colorScheme.outlineVariant
+                                .withValues(alpha: 0.55),
+                            width: 0.8,
+                          ),
+                        ),
+                      )
+                    : ShapeDecoration(
+                        color: context.colorScheme.surfaceContainerHigh
+                            .withValues(alpha: 0.45),
+                        shape: AppShape.all(context.corner(AppCorner.md)),
+                      ),
                 child: Text(
                   '原微博已被屏蔽规则隐藏',
                   style: AppTextStyle.caption1.of(context).copyWith(
@@ -377,6 +411,7 @@ class StatusCard extends StatelessWidget {
                 heroScope: 'rt:${status.id}:${status.retweeted!.id}',
                 collapsible: !detail,
                 hiddenSuperTopicId: hiddenSuperTopicId,
+                flat: flat,
                 onOpen: onOpenQuoted == null
                     ? null
                     : () => onOpenQuoted!(status.retweeted!),
@@ -391,7 +426,9 @@ class StatusCard extends StatelessWidget {
               ),
           ],
           if (showActions) ...[
-            const SizedBox(height: 12),
+            // 列表页操作栏上下留白收紧：原 12dp 加上 32dp 行高，视觉上离正文
+            // 和卡片底边都空出一大截。扁平风格反而要松一点，贴近国际版。
+            SizedBox(height: detail ? 12 : (flat ? 10 : 4)),
             ActionRow(
               status: status,
               onLike: onLike,
@@ -400,11 +437,67 @@ class StatusCard extends StatelessWidget {
               onFavorite: onFavorite,
               onMore: onMore,
               compact: !detail,
+              flat: flat,
             ),
           ],
           if (user == null) const SizedBox.shrink(),
+          // 扁平列表态：细分隔线放在操作栏下方（条目之间），贴近国际版。
+          if (flat && !detail && showActions && showFlatDivider) ...[
+            const SizedBox(height: 6),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: context.colorScheme.outlineVariant.withValues(
+                      alpha: 0.4,
+                    ),
+                    width: 0.8,
+                  ),
+                ),
+              ),
+              child: const SizedBox(width: double.infinity, height: 0),
+            ),
+          ],
         ],
-      ),
+    );
+    if (flat) {
+      final accent = selected || highlighted;
+      final surface = HoboCard(
+        onPressed: onOpen,
+        onLongPress: onLongPress,
+        // 列表态的底部留白压到 2dp：分隔线上方原本还有 12dp 项间距 + 8dp
+        // 卡片底距，视觉上离上一条的操作栏太远；详情页保持上下对称。
+        padding: EdgeInsets.fromLTRB(
+          accent ? 9 : 0,
+          detail ? 8 : 12,
+          accent ? 9 : 0,
+          detail ? 8 : (flat ? 0 : 2),
+        ),
+        fill: const Color(0x00000000),
+        border: BorderSide.none,
+        pressScale: 1,
+        child: content,
+      );
+      // 扁平风格下没有卡片边框：选中 / 高亮改用左侧一道细主色线提示。
+      if (!accent) return surface;
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(
+              color: context.colorScheme.primary.withValues(alpha: 0.65),
+              width: 3,
+            ),
+          ),
+        ),
+        child: surface,
+      );
+    }
+    return HoboCard(
+      onPressed: onOpen,
+      onLongPress: onLongPress,
+      padding: const EdgeInsets.all(16),
+      selected: selected || highlighted,
+      child: content,
     );
   }
 }
@@ -535,14 +628,27 @@ class _Header extends StatelessWidget {
     final uid = user?.id ?? '';
     final authorName = remarkNameOf(context, uid, user?.name ?? '微博');
     final hasRemark = hasRemarkOf(context, uid);
-    final meta = joinMeta([
-      formatWeiboTime(status.createdAt),
-      // 「1小时前」这类相对时间再补一条准确发布时间。
-      if (isRelativeWeiboTime(status.createdAt))
-        formatWeiboTimeExact(status.createdAt),
-      status.source,
-      if (status.region.isNotEmpty) status.region,
-    ]);
+    var flat = false;
+    try {
+      flat = context.select<Settings, bool>((s) => s.flatStatusStyle);
+    } on Object {
+      // 独立预览 / 单测里可能没注入 Settings，按卡片风格处理。
+    }
+    // 扁平风格对齐微博国际版：时间来源一行灰字，不再把精确时间与 IP 属地
+    // 全塞进来，避免头部一行过于拥挤。
+    final meta = flat
+        ? [
+            formatWeiboTime(status.createdAt),
+            if (status.source.isNotEmpty) status.source,
+          ].join(' ')
+        : joinMeta([
+            formatWeiboTime(status.createdAt),
+            // 「1小时前」这类相对时间再补一条准确发布时间。
+            if (isRelativeWeiboTime(status.createdAt))
+              formatWeiboTimeExact(status.createdAt),
+            status.source,
+            if (status.region.isNotEmpty) status.region,
+          ]);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -553,14 +659,17 @@ class _Header extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: user == null ? null : () => onUser?.call(user),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 只有头像和昵称这一小块进博主主页；昵称右侧与时间行的空白
+              // 不拦手势，让点击落到卡片上打开原博。
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: user == null ? null : () => onUser?.call(user),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(
                       child: Text(
@@ -580,7 +689,9 @@ class _Header extends StatelessWidget {
                       AuthorRemarkMark(
                         color: context.colorScheme.onSurfaceVariant,
                       ),
-                    if (user != null && SexBadge.supports(user.sex)) ...[
+                    if (!flat &&
+                        user != null &&
+                        SexBadge.supports(user.sex)) ...[
                       const SizedBox(width: 4),
                       SexBadge(sex: user.sex),
                     ],
@@ -592,24 +703,24 @@ class _Header extends StatelessWidget {
                       const SizedBox(width: 4),
                       MemberBadge(svip: user.membership == Membership.svip),
                     ],
-                    if (user?.fanBadge case final fanBadge?) ...[
+                    if (!flat && user?.fanBadge != null) ...[
                       const SizedBox(width: 4),
-                      FanBadgeChip(badge: fanBadge),
+                      FanBadgeChip(badge: user!.fanBadge!),
                     ],
                   ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.caption1.of(context).copyWith(
-                    fontSize: 12,
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                meta,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.caption1.of(context).copyWith(
+                  fontSize: 12,
+                  color: context.colorScheme.onSurfaceVariant,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         if (showTopBadge && status.isTop)
@@ -678,6 +789,23 @@ class _EditedTag extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 话题链接卡：部分带话题的微博会附带一条 `page_info` 网页卡，标题就是
+/// `#话题#`、链接指向 m.weibo.cn 的话题页。话题本身在正文中已经可点，
+/// 这张卡只是重复入口，不再展示。普通外链网页摘要卡不受影响。
+bool _isTopicLinkCard(WebCardInfo? card) {
+  if (card == null) return false;
+  final title = card.title.replaceAll('\u00a0', ' ').trim();
+  if (title.length >= 3 && title.startsWith('#') && title.endsWith('#')) {
+    return true;
+  }
+  final uri = Uri.tryParse(card.url.trim());
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  final path = uri.path.toLowerCase();
+  return (host == 'm.weibo.cn' || host == 'weibo.cn') &&
+      path.startsWith('/k/');
 }
 
 /// 兼容旧缓存：若 `status.webCard` 仍是一张指向超话容器的 `【超话】` 网页摘要卡，
@@ -857,6 +985,9 @@ class _VisibilityTag extends StatelessWidget {
 }
 
 /// 九宫格。单图按原图比例完整显示（竖图不裁切），两张/四张走两列，其余三列。
+///
+/// 给了 [maxVisible] 且图片更多时只摆前 [maxVisible] 张，最后一格盖遮罩写剩余张数
+/// （总数 14 → 显示 `+5`），点它走 [onOverflowTap] 去详情页看全部。
 class PicGrid extends StatelessWidget {
   const PicGrid({
     super.key,
@@ -866,6 +997,10 @@ class PicGrid extends StatelessWidget {
     this.hero = true,
     this.heroScope,
     this.maxWidthFactor = 1,
+    this.maxVisible,
+    this.onOverflowTap,
+    this.overlayBuilder,
+    this.canInteract,
   });
 
   final List<Pic> pics;
@@ -873,6 +1008,13 @@ class PicGrid extends StatelessWidget {
 
   /// 长按缩略图（看原图 / 存到相册）。
   final void Function(List<Pic> pics, int index)? onLongPress;
+
+  /// 可选：为图格叠加标记层（编辑历史的「新增 / 删除」）。返回值直接放进图格的
+  /// Stack 顶层，可返回 `Positioned.fill(...)` 等定位组件；返回 null 表示不加。
+  final Widget? Function(int index, Pic pic)? overlayBuilder;
+
+  /// 可选：第 [index] 张图是否响应点击 / 长按；返回 false 时仅作展示（如已删除的旧图）。
+  final bool Function(int index, Pic pic)? canInteract;
 
   /// 是否启用 Hero 展开动画。配合 [heroScope] 为每处上下文生成唯一 tag，
   /// 转发块与评论区也能安全参与无缝展开动画。
@@ -883,6 +1025,12 @@ class PicGrid extends StatelessWidget {
 
   /// 整格最宽占可用宽度的比例：评论区的图比正文小一号。
   final double maxWidthFactor;
+
+  /// 最多摆多少张，超出时最后一格显示 `+N`；null 表示不折叠（详情页看全部）。
+  final int? maxVisible;
+
+  /// 点 `+N` 那一格：跳去微博详情看全部图片。
+  final VoidCallback? onOverflowTap;
 
   List<Pic> get _taggedPics {
     if (!hero) return pics;
@@ -896,9 +1044,9 @@ class PicGrid extends StatelessWidget {
     ];
   }
 
-  int get _columns => pics.length == 1
+  int _columnsFor(int count) => count == 1
       ? 1
-      : (pics.length == 2 || pics.length == 4)
+      : (count == 2 || count == 4)
       ? 2
       : 3;
 
@@ -906,7 +1054,11 @@ class PicGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     if (pics.isEmpty) return const SizedBox.shrink();
     final items = _taggedPics;
-    final columns = _columns;
+    final limit = maxVisible;
+    final overflow = limit != null && limit > 0 && items.length > limit;
+    final shown = overflow ? items.sublist(0, limit) : items;
+    final moreLabel = overflow ? '+${items.length - limit}' : null;
+    final columns = _columnsFor(shown.length);
     return LayoutBuilder(
       builder: (context, constraints) {
         final full = constraints.maxWidth.isFinite
@@ -915,8 +1067,9 @@ class PicGrid extends StatelessWidget {
         // 宽栏（平板单栏 / 双栏右半边）里单图不跟着一路放大：上限走
         // [mediaMaxWidthFor]，手机上的可用宽度远小于它，尺寸逐像素不变。
         final available = mediaMaxWidthFor(full) * maxWidthFactor;
-        if (items.length == 1) {
+        if (shown.length == 1) {
           final pic = items.first;
+          final enabled = canInteract == null || canInteract!(0, pic);
           final ratio = pic.width > 0 && pic.height > 0
               ? pic.width / pic.height
               : 3 / 4;
@@ -937,10 +1090,13 @@ class PicGrid extends StatelessWidget {
                         hero: hero,
                         aspectRatio: ratio.clamp(0.55, 2.2),
                         width: available * (portrait ? 0.52 : 1.0),
-                        onTap: onOpen == null ? null : () => onOpen!(items, 0),
-                        onLongPress: onLongPress == null
+                        onTap: onOpen == null || !enabled
+                            ? null
+                            : () => onOpen!(items, 0),
+                        onLongPress: onLongPress == null || !enabled
                             ? null
                             : () => onLongPress!(items, 0),
+                        overlay: overlayBuilder?.call(0, pic),
                       ),
                     ),
                   ),
@@ -952,8 +1108,8 @@ class PicGrid extends StatelessWidget {
         // 卡片宽是确定的，按格宽下采样解码，九宫格不再整张原图进显存。
         final cellWidth = (available - 4.0 * (columns - 1)) / columns;
         final rows = <Widget>[];
-        for (var row = 0; row * columns < items.length; row++) {
-          final slice = items.skip(row * columns).take(columns).toList();
+        for (var row = 0; row * columns < shown.length; row++) {
+          final slice = shown.skip(row * columns).take(columns).toList();
           rows.add(
             Padding(
               padding: EdgeInsets.only(top: row == 0 ? 0 : 4),
@@ -965,23 +1121,36 @@ class PicGrid extends StatelessWidget {
                       if (col > 0) const SizedBox(width: 4),
                       Expanded(
                         child: col < slice.length
-                            ? _PicTile(
-                                pic: slice[col],
-                                hero: hero,
-                                width: cellWidth > 0 ? cellWidth : null,
-                                onTap: onOpen == null
-                                    ? null
-                                    : () => onOpen!(
-                                        items,
-                                        row * columns + col,
-                                      ),
-                                onLongPress: onLongPress == null
-                                    ? null
-                                    : () => onLongPress!(
-                                        items,
-                                        row * columns + col,
-                                      ),
-                              )
+                            ? () {
+                                final index = row * columns + col;
+                                final pic = slice[col];
+                                final enabled = canInteract == null ||
+                                    canInteract!(index, pic);
+                                // 折叠时最后一格显示 `+N`，点了去微博详情看全部。
+                                final isMoreTile =
+                                    overflow && index == shown.length - 1;
+                                VoidCallback? onTap;
+                                if (isMoreTile) {
+                                  onTap =
+                                      onOverflowTap ??
+                                      (onOpen == null
+                                          ? null
+                                          : () => onOpen!(items, index));
+                                } else if (onOpen != null) {
+                                  onTap = () => onOpen!(items, index);
+                                }
+                                return _PicTile(
+                                  pic: pic,
+                                  hero: hero,
+                                  width: cellWidth > 0 ? cellWidth : null,
+                                  moreLabel: isMoreTile ? moreLabel : null,
+                                  onTap: enabled ? onTap : null,
+                                  onLongPress: onLongPress == null || !enabled
+                                      ? null
+                                      : () => onLongPress!(items, index),
+                                  overlay: overlayBuilder?.call(index, pic),
+                                );
+                              }()
                             : const SizedBox.shrink(),
                       ),
                     ],
@@ -1009,6 +1178,7 @@ class _SinglePic extends StatelessWidget {
     this.hero = true,
     this.onTap,
     this.onLongPress,
+    this.overlay,
   });
 
   final Pic pic;
@@ -1017,6 +1187,9 @@ class _SinglePic extends StatelessWidget {
   final bool hero;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// 叠在图片最上层的标记（如编辑历史的「新增 / 删除」）。
+  final Widget? overlay;
 
   @override
   Widget build(BuildContext context) {
@@ -1066,6 +1239,7 @@ class _SinglePic extends StatelessWidget {
                     top: 8,
                     child: _GifBadge(),
                   ),
+                ?overlay,
               ],
             ),
           ),
@@ -1128,6 +1302,8 @@ class _PicTile extends StatelessWidget {
     this.width,
     this.onTap,
     this.onLongPress,
+    this.moreLabel,
+    this.overlay,
   });
 
   final Pic pic;
@@ -1135,6 +1311,12 @@ class _PicTile extends StatelessWidget {
   final double? width;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// 超出九宫格时最后一格盖一层暗色遮罩并写 `+N`。
+  final String? moreLabel;
+
+  /// 叠在图片最上层的标记（如编辑历史的「新增 / 删除」）。
+  final Widget? overlay;
 
   @override
   Widget build(BuildContext context) {
@@ -1169,6 +1351,24 @@ class _PicTile extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 image,
+                if (moreLabel != null && moreLabel!.isNotEmpty) ...[
+                  const Positioned.fill(
+                    child: ColoredBox(color: Color(0x99000000)),
+                  ),
+                  Positioned.fill(
+                    child: Center(
+                      child: Text(
+                        moreLabel!,
+                        style: const TextStyle(
+                          color: Color(0xFFFFFFFF),
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          height: 1.1,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 if (pic.isLive)
                   const Positioned(
                     right: 6,
@@ -1181,6 +1381,7 @@ class _PicTile extends StatelessWidget {
                     top: 6,
                     child: _GifBadge(),
                   ),
+                ?overlay,
               ],
             ),
           ),
@@ -1207,6 +1408,8 @@ class StatusMediaView extends StatefulWidget {
     this.onLongPressImage,
     this.onVideo,
     this.compact = false,
+    this.maxVisiblePics,
+    this.onOpenOverflow,
   });
 
   final List<StatusMedia> media;
@@ -1221,6 +1424,12 @@ class StatusMediaView extends StatefulWidget {
 
   /// 转发块内使用紧凑尺寸。
   final bool compact;
+
+  /// 纯图帖子最多摆几张，超出时最后一格盖遮罩写 `+N`；null 表示全部展示。
+  final int? maxVisiblePics;
+
+  /// 点 `+N` 那一格：进微博详情看全部图片。
+  final VoidCallback? onOpenOverflow;
 
   @override
   State<StatusMediaView> createState() => _StatusMediaViewState();
@@ -1300,6 +1509,8 @@ class _StatusMediaViewState extends State<StatusMediaView> {
         ],
         heroScope: widget.heroScope,
         hero: hero,
+        maxVisible: widget.maxVisiblePics,
+        onOverflowTap: widget.onOpenOverflow,
         onOpen: widget.onImage,
         onLongPress: widget.onLongPressImage,
       );
@@ -2569,6 +2780,7 @@ class RetweetBlock extends StatelessWidget {
     this.onEditHistory,
     this.collapsible = true,
     this.hiddenSuperTopicId,
+    this.flat = false,
   });
 
   final Status status;
@@ -2585,6 +2797,9 @@ class RetweetBlock extends StatelessWidget {
   final bool collapsible;
   final String? hiddenSuperTopicId;
 
+  /// 微博扁平风格下转发块改用浅色底 + 细边框的引用卡片（对齐微博国际版）。
+  final bool flat;
+
   @override
   Widget build(BuildContext context) {
     final isM3 = context.isM3;
@@ -2598,13 +2813,30 @@ class RetweetBlock extends StatelessWidget {
       onTap: onOpen,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: ShapeDecoration(
-          color: isM3
-              ? context.colorScheme.surfaceContainerHigh
-              : context.colorScheme.surfaceContainerHigh.withValues(alpha: 0.6),
-          shape: styleShape(context, isM3 ? M3Corner.md : AppCorner.md),
-        ),
+        // 扁平风格对齐微博国际版：原微博包进浅色底 + 细边框的圆角引用块。
+        padding: flat ? const EdgeInsets.all(12) : const EdgeInsets.all(10),
+        decoration: flat
+            ? ShapeDecoration(
+                color: context.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: AppRadius.all(12),
+                  side: BorderSide(
+                    color: context.colorScheme.outlineVariant.withValues(
+                      alpha: 0.55,
+                    ),
+                    width: 0.8,
+                  ),
+                ),
+              )
+            : ShapeDecoration(
+                color: isM3
+                    ? context.colorScheme.surfaceContainerHigh
+                    : context.colorScheme.surfaceContainerHigh
+                        .withValues(alpha: 0.6),
+                shape: styleShape(context, isM3 ? M3Corner.md : AppCorner.md),
+              ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2625,8 +2857,11 @@ class RetweetBlock extends StatelessWidget {
                             style: context.tuneText(
                               AppTextStyle.caption1,
                               FontCategory.author,
-                              fontSize: 12,
-                              color: context.colorScheme.primary,
+                              emphasized: flat,
+                              fontSize: flat ? 14.5 : 12,
+                              color: flat
+                                  ? context.colorScheme.onSurface
+                                  : context.colorScheme.primary,
                             ),
                           ),
                         ),
@@ -2638,6 +2873,18 @@ class RetweetBlock extends StatelessWidget {
                     ],
                   ),
                 ),
+                // 国际版引用卡片：右上角带原微博发布时间。
+                if (flat) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    formatWeiboTime(status.createdAt),
+                    maxLines: 1,
+                    style: AppTextStyle.caption1.of(context).copyWith(
+                      fontSize: 12.5,
+                      color: context.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
                 if (superTopics.length == 1) ...[
                   const SizedBox(width: 8),
                   ConstrainedBox(
@@ -2671,7 +2918,7 @@ class RetweetBlock extends StatelessWidget {
               ),
             ],
             if (edge.segments.isNotEmpty) ...[
-              const SizedBox(height: 4),
+              SizedBox(height: flat ? 2 : 4),
               _CollapsibleWeiboText(
                 html: status.textHtml,
                 segments: edge.segments,
@@ -2679,9 +2926,11 @@ class RetweetBlock extends StatelessWidget {
                 style: context.tuneText(
                   AppTextStyle.body,
                   FontCategory.retweet,
-                  fontSize: 14,
-                  height: 1.4,
-                  color: context.colorScheme.onSurfaceVariant,
+                  fontSize: flat ? 15 : 14,
+                  height: flat ? 1.45 : 1.4,
+                  color: flat
+                      ? context.colorScheme.onSurface
+                      : context.colorScheme.onSurfaceVariant,
                 ),
                 collapsedMaxLines: collapsible ? 6 : 400,
                 collapsible: collapsible,
@@ -2706,6 +2955,8 @@ class RetweetBlock extends StatelessWidget {
                 media: status.media,
                 heroScope: heroScope ?? (status.id.isNotEmpty ? 'rt:${status.id}' : null),
                 compact: true,
+                maxVisiblePics: collapsible ? 9 : null,
+                onOpenOverflow: onOpen,
                 onImage: onImage,
                 onLongPressImage: onLongPressImage,
                 onVideo: onVideo,
@@ -2729,11 +2980,15 @@ class ActionRow extends StatelessWidget {
     this.onRepost,
     this.onFavorite,
     this.onMore,
+    this.flat = false,
   });
 
   final Status status;
   final VoidCallback? onLike;
   final bool compact;
+
+  /// 微博扁平风格（对齐国际版的轻量操作栏）。
+  final bool flat;
   final VoidCallback? onComment;
   final VoidCallback? onRepost;
   final VoidCallback? onFavorite;
@@ -2741,44 +2996,57 @@ class ActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 列表页（compact）适当收窄转发/评论/点赞按钮行高，详情页仍保持原高度。
+    // 扁平列表态对齐国际版：操作栏靠右，上下再多留一点空。
+    final flatEnd = flat && compact;
+    final buttonHeight = compact ? (flatEnd ? 34.0 : 28.0) : 40.0;
+    final repostButton = _ActionButton(
+      glyph: HoboGlyphs.repost,
+      label: compact ? '${status.reposts}' : '转发 ${status.reposts}',
+      semanticLabel: '转发 ${status.reposts}',
+      height: buttonHeight,
+      flat: flat,
+      onPressed: onRepost,
+    );
+    final commentButton = _ActionButton(
+      glyph: HoboGlyphs.comment,
+      label: compact ? '${status.comments}' : '评论 ${status.comments}',
+      semanticLabel: '评论 ${status.comments}',
+      height: buttonHeight,
+      flat: flat,
+      onPressed: onComment,
+    );
+    final likeButton = _ActionButton(
+      glyph: HoboGlyphs.like,
+      label: compact ? '${status.attitudes}' : '赞 ${status.attitudes}',
+      semanticLabel: status.liked
+          ? '取消赞 ${status.attitudes}'
+          : '赞 ${status.attitudes}',
+      filled: status.liked,
+      animateFill: true,
+      height: buttonHeight,
+      flat: flat,
+      color: status.liked ? context.colorScheme.error : null,
+      onPressed: onLike,
+    );
     // 参考三组图标在卡片里均分宽度居中，右侧留给收藏与「更多」。
+    // 扁平列表态仿国际版靠右紧凑排列。
     final row = Row(
+      mainAxisAlignment: flatEnd
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
       children: [
-        Expanded(
-          child: Center(
-            child: _ActionButton(
-              glyph: HoboGlyphs.repost,
-              label: compact ? '${status.reposts}' : '转发 ${status.reposts}',
-              semanticLabel: '转发 ${status.reposts}',
-              onPressed: onRepost,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Center(
-            child: _ActionButton(
-              glyph: HoboGlyphs.comment,
-              label: compact ? '${status.comments}' : '评论 ${status.comments}',
-              semanticLabel: '评论 ${status.comments}',
-              onPressed: onComment,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Center(
-            child: _ActionButton(
-              glyph: HoboGlyphs.like,
-              label: compact ? '${status.attitudes}' : '赞 ${status.attitudes}',
-              semanticLabel: status.liked
-                  ? '取消赞 ${status.attitudes}'
-                  : '赞 ${status.attitudes}',
-              filled: status.liked,
-              animateFill: true,
-              color: status.liked ? context.colorScheme.error : null,
-              onPressed: onLike,
-            ),
-          ),
-        ),
+        if (flatEnd) ...[
+          repostButton,
+          const SizedBox(width: 24),
+          commentButton,
+          const SizedBox(width: 24),
+          likeButton,
+        ] else ...[
+          Expanded(child: Center(child: repostButton)),
+          Expanded(child: Center(child: commentButton)),
+          Expanded(child: Center(child: likeButton)),
+        ],
         if (onFavorite != null)
           Padding(
             padding: const EdgeInsets.only(left: 8),
@@ -2788,6 +3056,8 @@ class ActionRow extends StatelessWidget {
               semanticLabel: status.favorited ? '取消收藏' : '收藏',
               filled: status.favorited,
               animateFill: true,
+              height: buttonHeight,
+              flat: flat,
               color: status.favorited ? context.colorScheme.primary : null,
               onPressed: onFavorite,
             ),
@@ -2810,7 +3080,7 @@ class ActionRow extends StatelessWidget {
     // 宽栏里三个按钮均分整行会被拉到彼此很远：限到 460 更像一条操作栏。
     // 手机上可用宽度本来就小于它，布局逐像素不变。
     return Align(
-      alignment: AlignmentDirectional.centerStart,
+      alignment: flatEnd ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
         child: SizedBox(width: double.infinity, child: row),
@@ -2828,6 +3098,8 @@ class _ActionButton extends StatelessWidget {
     this.color,
     this.filled = false,
     this.animateFill = false,
+    this.height = 40,
+    this.flat = false,
   });
 
   final Glyph glyph;
@@ -2835,6 +3107,12 @@ class _ActionButton extends StatelessWidget {
   final String semanticLabel;
   final VoidCallback? onPressed;
   final Color? color;
+
+  /// 操作按钮行高；列表页用 28，详情页保持 40。
+  final double height;
+
+  /// 微博扁平风格：图标与数字略放大，更接近国际版的底部操作栏。
+  final bool flat;
 
   /// 描边图标在点亮时由外向内填满，而不是换一枚图标硬切。
   final bool filled;
@@ -2846,9 +3124,12 @@ class _ActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final tint = color ?? context.colorScheme.onSurfaceVariant;
     final content = SizedBox(
-      height: 40,
+      height: height,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: context.isM3 ? 10 : 0),
+        // 扁平列表态靠右紧凑排列，按钮内不再额外留左右热区。
+        padding: EdgeInsets.symmetric(
+          horizontal: flat ? 0 : (context.isM3 ? 10 : 0),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2857,12 +3138,13 @@ class _ActionButton extends StatelessWidget {
               filled: filled,
               animateFill: animateFill,
               color: tint,
+              size: flat ? 18 : 17,
             ),
-            const SizedBox(width: 4),
+            SizedBox(width: flat ? 6 : 4),
             Text(
               label,
               style: AppTextStyle.caption1.of(context).copyWith(
-                fontSize: 12,
+                fontSize: flat ? 13 : 12,
                 color: tint,
               ),
             ),
@@ -2899,17 +3181,19 @@ class _ActionGlyph extends StatelessWidget {
     required this.filled,
     required this.animateFill,
     required this.color,
+    this.size = 17,
   });
 
   final Glyph glyph;
   final bool filled;
   final bool animateFill;
   final Color color;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final icon = IconTheme.merge(
-      data: IconThemeData(color: color, size: 17),
+      data: IconThemeData(color: color, size: size),
       child: !animateFill || context.disableAnimations
           ? GlyphIcon(glyph, fill: filled ? 1 : 0)
           : AnimatedGlyph(glyph: glyph, filled: filled),

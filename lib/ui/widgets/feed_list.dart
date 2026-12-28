@@ -594,6 +594,7 @@ class StatusList extends StatefulWidget {
     this.header,
     this.padding,
     this.onOpenStatus,
+    this.onOpenComments,
     this.onOpenUser,
     this.onOpenImage,
     this.onOpenVideo,
@@ -627,6 +628,9 @@ class StatusList extends StatefulWidget {
   final Widget? header;
   final EdgeInsets? padding;
   final ValueChanged<Status>? onOpenStatus;
+
+  /// 点操作栏「评论」：打开详情并直接落到评论区；不传则退回 [onOpenStatus]。
+  final ValueChanged<Status>? onOpenComments;
   final ValueChanged<User>? onOpenUser;
   final void Function(List<Pic> pics, int index)? onOpenImage;
 
@@ -681,7 +685,8 @@ class _StatusListState extends State<StatusList> {
   Future<void> _repost(Status status) =>
       repostStatus(context, widget.controller, status);
 
-  void _openComments(Status status) => widget.onOpenStatus?.call(status);
+  void _openComments(Status status) =>
+      (widget.onOpenComments ?? widget.onOpenStatus)?.call(status);
 
   void _longPressImage(List<Pic> pics, int index) =>
       showImageActions(context, pics: pics, index: index);
@@ -789,12 +794,15 @@ class _StatusListState extends State<StatusList> {
     }
     // 平板双栏：右栏正在显示哪一条。手机上没有 [DetailPaneScope]，恒为 null。
     final selection = DetailPaneScope.maybeOf(context)?.selection;
+    final flat = context.select<Settings, bool>((s) => s.flatStatusStyle);
+    // 扁平风格对齐国际版：左右留白比卡片风格更大一些，版面更透气。
+    final side = flat ? 18.0 : 16.0;
     final padding =
         widget.padding ??
         EdgeInsets.fromLTRB(
-          16,
+          side,
           pageTopInset(context),
-          16,
+          side,
           (widget.dockInset ? pageBottomInset(context) : 24),
         );
     return HoboRefresh(
@@ -814,6 +822,7 @@ class _StatusListState extends State<StatusList> {
               selection,
               matcher,
               evalMap,
+              flat,
             )
           : visibleItems.isEmpty
           ? _EmptyScrollable(padding: padding, child: _empty(controller))
@@ -824,6 +833,7 @@ class _StatusListState extends State<StatusList> {
               selection,
               matcher,
               evalMap,
+              flat,
             ),
     );
   }
@@ -844,6 +854,7 @@ class _StatusListState extends State<StatusList> {
     Object? selection,
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
+    bool flat,
   ) {
     final header = widget.headerSliver!;
     final sliver = controller.loading && controller.items.isEmpty
@@ -867,6 +878,7 @@ class _StatusListState extends State<StatusList> {
                 selection,
                 matcher,
                 evalMap,
+                flat,
               ),
             ),
           );
@@ -891,6 +903,7 @@ class _StatusListState extends State<StatusList> {
     Object? selection,
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
+    bool flat,
   ) {
     final leadingCount = widget.leading.length;
     if (index < leadingCount) return widget.leading[index];
@@ -912,18 +925,22 @@ class _StatusListState extends State<StatusList> {
         widget.lastReadBeforeId != null &&
         widget.lastReadBeforeId == status.id;
     final quotedBlocked =
-        status.retweeted != null &&
-        matcher.shouldBlockQuoted(status.retweeted!);
+        status.retweeted != null && matcher.shouldBlockQuoted(status.retweeted!);
+    // 下一条前面会插「新增 X 条」/「上次刷到这里」横线提示时，本条底部的
+    // 细分隔线就重复了，交给提示行去分隔。
+    final nextStatus = itemIndex + 1 < visibleItems.length
+        ? visibleItems[itemIndex + 1]
+        : null;
+    final nextHasDivider =
+        nextStatus != null &&
+        (controller.newItemsDividerBeforeId == nextStatus.id ||
+            widget.lastReadBeforeId == nextStatus.id);
     final eval = evalMap[status.id];
     final isCollapsed =
         (eval?.shouldCollapse ?? false) &&
         !_expandedCollapsedIds.contains(status.id);
     final isHighlighted = eval?.shouldHighlight ?? false;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      // 按 id 复用 State：刷新后按位置复用会把按压态、图片、动画串到别的微博上。
-      key: ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id),
-      child: Column(
+    final item = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (showGap)
@@ -941,7 +958,12 @@ class _StatusListState extends State<StatusList> {
             const LastReadDivider(),
           if (isCollapsed)
             HoboCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: flat
+                  ? const EdgeInsets.symmetric(vertical: 10)
+                  : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              fill: flat ? const Color(0x00000000) : null,
+              border: flat ? BorderSide.none : null,
+              pressScale: flat ? 1 : hoboCardPressScale,
               onPressed: () =>
                   setState(() => _expandedCollapsedIds.add(status.id)),
               child: Text(
@@ -954,6 +976,7 @@ class _StatusListState extends State<StatusList> {
           else
             StatusCard(
               status: status,
+              showFlatDivider: !nextHasDivider,
               selected: selection != null && selection == status.id,
               highlighted: isHighlighted,
               quotedBlocked: quotedBlocked,
@@ -980,7 +1003,23 @@ class _StatusListState extends State<StatusList> {
                   : () => widget.onLongPressStatus!(status),
             ),
         ],
-      ),
+    );
+    if (flat) {
+      // 扁平风格对齐国际版：条目之间用留白分隔，细分隔线画在操作栏上方
+      // （见 ActionRow），这里只负责条目与下一条之间的呼吸空间。
+      // 按 id 复用 State：刷新后按位置复用会把按压态、图片、动画串到别的微博上。
+      return Padding(
+        key: ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id),
+        // 扁平风格的细分隔线画在条目内部的操作栏下方，这里只补一点线后留白。
+        padding: const EdgeInsets.only(bottom: 2),
+        child: item,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      // 按 id 复用 State：刷新后按位置复用会把按压态、图片、动画串到别的微博上。
+      key: ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id),
+      child: item,
     );
   }
 
@@ -991,6 +1030,7 @@ class _StatusListState extends State<StatusList> {
     Object? selection,
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
+    bool flat,
   ) {
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
@@ -1010,6 +1050,7 @@ class _StatusListState extends State<StatusList> {
           selection,
           matcher,
           evalMap,
+          flat,
         ),
       ),
     );

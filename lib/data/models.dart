@@ -2671,6 +2671,7 @@ class Comment {
   const Comment({
     required this.id,
     this.textHtml = '',
+    this.rootId = '',
     this.user,
     this.createdAt = '',
     this.likes = 0,
@@ -2689,6 +2690,9 @@ class Comment {
 
   final String id;
   final String textHtml;
+
+  /// 所属的顶层评论 id（楼中楼回复才有意义；顶层评论为空 / `0` / 自身）。
+  final String rootId;
   final User? user;
   final String createdAt;
   final int likes;
@@ -2725,6 +2729,10 @@ class Comment {
 
   String get plainText => stripHtml(textHtml);
 
+  /// 是否是楼中楼里的回复（挂在另一条顶层评论下面）。
+  bool get isReply =>
+      rootId.isNotEmpty && rootId != '0' && rootId != id;
+
   Comment copyWith({
     bool? liked,
     int? likes,
@@ -2738,6 +2746,7 @@ class Comment {
     return Comment(
       id: id,
       textHtml: textHtml,
+      rootId: rootId,
       user: user,
       createdAt: createdAt,
       likes: likes ?? this.likes,
@@ -2829,6 +2838,7 @@ class Comment {
     return Comment(
       id: id,
       textHtml: firstNonEmpty([o.str('text'), o.str('text_raw')]),
+      rootId: firstNonEmpty([o.str('rootidstr'), o.str('rootid')]),
       user: user,
       createdAt: normalizeWeiboTime(o.str('created_at')),
       likes: o.has('like_count')

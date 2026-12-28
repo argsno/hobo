@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../data/font_scale.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/text_diff.dart';
 import '../font_tuning.dart';
 import '../routes.dart';
 import '../theme.dart';
@@ -162,6 +163,10 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
                   }
                   final versionIndex = index - 1;
                   final version = _versions[versionIndex];
+                  // 版本按时间倒序排列，下一条就是它的上一个版本。
+                  final older = versionIndex + 1 < _versions.length
+                      ? _versions[versionIndex + 1]
+                      : null;
                   final displayTotal = math.max(_total, _versions.length);
                   final versionNumber = math.max(1, displayTotal - versionIndex);
                   final isCurrent = versionIndex == 0;
@@ -173,6 +178,7 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
                     mid: widget.mid,
                     index: versionIndex,
                     version: version,
+                    older: older,
                     versionNumber: versionNumber,
                     isCurrent: isCurrent,
                     isInitial: isInitial,
@@ -218,6 +224,7 @@ class _VersionCard extends StatelessWidget {
     required this.mid,
     required this.index,
     required this.version,
+    this.older,
     required this.versionNumber,
     required this.isCurrent,
     required this.isInitial,
@@ -226,6 +233,9 @@ class _VersionCard extends StatelessWidget {
   final String mid;
   final int index;
   final EditVersion version;
+
+  /// 上一个版本（更早的一版）；置空或修改内容不可比对时按全文展示。
+  final EditVersion? older;
   final int versionNumber;
   final bool isCurrent;
   final bool isInitial;
@@ -241,6 +251,45 @@ class _VersionCard extends StatelessWidget {
       if (version.region.isNotEmpty) version.region,
     ]);
     final copyable = version.plainText.trim();
+    final oldVersion = older;
+    final canDiff =
+        oldVersion != null &&
+        version.note.isEmpty &&
+        version.textHtml.isNotEmpty &&
+        oldVersion.textHtml.isNotEmpty &&
+        version.plainText != oldVersion.plainText;
+    final diffRuns = canDiff
+        ? diffText(oldVersion.plainText, version.plainText)
+        : const <TextDiffRun>[];
+    // 图片差异（仅在两边都是正常内容版本时比较）：新版多出来的图右上角标「新增」，
+    // 旧版有而新版删掉的图追加在末尾、盖遮罩标「删除」。
+    final canComparePics =
+        oldVersion != null &&
+        version.note.isEmpty &&
+        oldVersion.note.isEmpty;
+    final oldPics = canComparePics ? oldVersion.pics : const <Pic>[];
+    final oldPicKeys = {for (final pic in oldPics) _picKey(pic)};
+    final newPicKeys = {for (final pic in version.pics) _picKey(pic)};
+    final addedPicKeys = canComparePics
+        ? {
+            for (final pic in version.pics)
+              if (!oldPicKeys.contains(_picKey(pic))) _picKey(pic),
+          }
+        : const <String>{};
+    final removedPics = canComparePics
+        ? [
+            for (final pic in oldPics)
+              if (!newPicKeys.contains(_picKey(pic))) pic,
+          ]
+        : const <Pic>[];
+    final displayPics = [...version.pics, ...removedPics];
+    final bodyStyle = context.tuneText(
+      AppTextStyle.body,
+      FontCategory.body,
+      fontSize: 15,
+      height: 1.44,
+      color: scheme.onSurface,
+    );
 
     return HoboCard(
       onLongPress: copyable.isEmpty
@@ -286,30 +335,109 @@ class _VersionCard extends StatelessWidget {
             ),
           ] else if (version.textHtml.isNotEmpty) ...[
             const SizedBox(height: 8),
-            WeiboText(
-              html: version.textHtml,
-              onLink: (url) => handleLink(context, url),
-              style: context.tuneText(
-                AppTextStyle.body,
-                FontCategory.body,
-                fontSize: 15,
-                height: 1.44,
-                color: scheme.onSurface,
+            if (canDiff)
+              // 相对上一版本：删除内容红色加删除线，新增内容高亮。
+              _DiffText(runs: diffRuns, style: bodyStyle)
+            else
+              WeiboText(
+                html: version.textHtml,
+                onLink: (url) => handleLink(context, url),
+                style: bodyStyle,
               ),
-            ),
           ],
-          if (version.pics.isNotEmpty) ...[
+          if (displayPics.isNotEmpty) ...[
             const SizedBox(height: 10),
             PicGrid(
-              pics: version.pics,
+              pics: displayPics,
               heroScope: 'edit:$mid:$index',
-              onOpen: (pics, picIndex) =>
-                  openImages(context, pics: pics, index: picIndex),
-              onLongPress: (pics, picIndex) =>
-                  showImageActions(context, pics: pics, index: picIndex),
+              onOpen: (_, picIndex) =>
+                  openImages(context, pics: version.pics, index: picIndex),
+              onLongPress: (_, picIndex) => showImageActions(
+                context,
+                pics: version.pics,
+                index: picIndex,
+              ),
+              // 已删除的旧图只作展示，不响应点击 / 长按。
+              canInteract: (picIndex, _) => picIndex < version.pics.length,
+              overlayBuilder: (picIndex, pic) {
+                if (picIndex >= version.pics.length) {
+                  return const _RemovedPicOverlay();
+                }
+                if (addedPicKeys.contains(_picKey(pic))) {
+                  return const _AddedPicBadge();
+                }
+                return null;
+              },
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// 编辑历史里图片比对用的稳定标识：忽略协议与查询串，只比较图片路径。
+String _picKey(Pic pic) {
+  final raw = (pic.large.isNotEmpty ? pic.large : pic.thumb).trim();
+  return raw.replaceFirst(RegExp(r'^https?://'), '').split('?').first;
+}
+
+/// 相对上一版本被删除的图片：压暗遮罩上居中显示红色「删除」。
+class _RemovedPicOverlay extends StatelessWidget {
+  const _RemovedPicOverlay();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Positioned.fill(
+      child: ColoredBox(
+        color: Color(0x99000000),
+        child: Center(
+          child: Text(
+            '删除',
+            style: TextStyle(
+              color: Color(0xFFFF4D4F),
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
+              shadows: [Shadow(color: Color(0x88000000), blurRadius: 4)],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 相对上一版本新增的图片：右上角带边框与浅色背景的「新增」提示。
+class _AddedPicBadge extends StatelessWidget {
+  const _AddedPicBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 6,
+      right: 6,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xFFEAF8EF),
+          border: Border.all(color: const Color(0xFF34A853), width: 1),
+          borderRadius: BorderRadius.circular(6),
+          boxShadow: const [
+            BoxShadow(color: Color(0x33000000), blurRadius: 3),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            '新增',
+            style: AppTextStyle.caption2.of(context).copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
+              color: const Color(0xFF0B7A3B),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -341,5 +469,50 @@ class _VersionBadge extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 版本差异正文：相同内容保持正文样式，删除内容红色加删除线，新增内容高亮。
+class _DiffText extends StatelessWidget {
+  const _DiffText({required this.runs, required this.style});
+
+  final List<TextDiffRun> runs;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final deleteColor = scheme.error;
+    final insertColor = dark
+        ? const Color(0xFF9BE7B5)
+        : const Color(0xFF0B7A3B);
+    final insertBg = (dark ? const Color(0xFF3FA96A) : const Color(0xFF43C463))
+        .withValues(alpha: dark ? 0.26 : 0.20);
+    final spans = <InlineSpan>[
+      for (final run in runs)
+        if (run.isDelete)
+          TextSpan(
+            text: run.text,
+            style: TextStyle(
+              color: deleteColor,
+              decoration: TextDecoration.lineThrough,
+              decorationColor: deleteColor,
+              decorationThickness: 1.4,
+            ),
+          )
+        else if (run.isInsert)
+          TextSpan(
+            text: run.text,
+            style: TextStyle(
+              color: insertColor,
+              backgroundColor: insertBg,
+              fontWeight: FontWeight.w600,
+            ),
+          )
+        else
+          TextSpan(text: run.text),
+    ];
+    return Text.rich(TextSpan(style: style, children: spans));
   }
 }

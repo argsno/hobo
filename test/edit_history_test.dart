@@ -250,5 +250,178 @@ void main() {
       expect(find.text('初始版本'), findsOneWidget);
       expect(find.text('已显示全部编辑历史'), findsOneWidget);
     });
+
+    testWidgets('EditHistoryPage 相对上一版本展示差异：删除划线标红、新增高亮', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = Settings(prefs);
+
+      await tester.pumpWidget(
+        _host(
+          EditHistoryPage(
+            mid: '6001',
+            loader: (page, loadedBefore) async => const EditHistoryPageData(
+              total: 2,
+              versions: [
+                EditVersion(
+                  createdAt: '2026-11-28 12:30',
+                  textHtml: '今天天气不错，我去公园散步',
+                ),
+                EditVersion(
+                  createdAt: '2026-11-28 12:00',
+                  textHtml: '今天天气很好，我去公园',
+                ),
+              ],
+            ),
+          ),
+          settings: settings,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 找到带删除线片段的差异正文。
+      TextSpan? diffRoot;
+      for (final text in tester.widgetList<Text>(
+        find.byWidgetPredicate(
+          (widget) => widget is Text && widget.textSpan != null,
+        ),
+      )) {
+        final span = text.textSpan;
+        if (span is! TextSpan) continue;
+        final children = span.children ?? const <InlineSpan>[];
+        if (children.any(
+          (child) =>
+              child is TextSpan &&
+              child.style?.decoration == TextDecoration.lineThrough,
+        )) {
+          diffRoot = span;
+          break;
+        }
+      }
+      expect(diffRoot, isNotNull, reason: '当前版本应相对上一版渲染差异');
+
+      final spans = diffRoot!.children!.whereType<TextSpan>().toList();
+      final deletedSpans = spans
+          .where((s) => s.style?.decoration == TextDecoration.lineThrough)
+          .toList();
+      expect(
+        deletedSpans.map((s) => s.text ?? '').join(),
+        '很好',
+        reason: '旧版本有而新版本删掉的内容应保留并加删除线',
+      );
+      final scheme = tester.element(find.byType(EditHistoryPage)).colorScheme;
+      for (final span in deletedSpans) {
+        expect(span.style?.color, scheme.error, reason: '删除内容应标红');
+      }
+
+      final insertedSpans = spans
+          .where((s) => (s.style?.backgroundColor?.a ?? 0) > 0)
+          .toList();
+      expect(
+        insertedSpans.map((s) => s.text ?? '').join(),
+        '不错散步',
+        reason: '新增内容应高亮显示',
+      );
+      for (final span in insertedSpans) {
+        expect(span.style?.color, isNotNull);
+      }
+    });
+
+    testWidgets('EditHistoryPage 图片差异：删除旧图加遮罩与红色「删除」，新增图右上角标「新增」', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = Settings(prefs);
+      const kept = Pic(
+        thumb: 'https://wx1.sinaimg.cn/thumbnail/kept.jpg',
+        large: 'https://wx1.sinaimg.cn/large/kept.jpg',
+        width: 1200,
+        height: 900,
+      );
+      const removed = Pic(
+        thumb: 'https://wx1.sinaimg.cn/thumbnail/removed.jpg',
+        large: 'https://wx1.sinaimg.cn/large/removed.jpg',
+        width: 1200,
+        height: 900,
+      );
+      const added = Pic(
+        thumb: 'https://wx1.sinaimg.cn/thumbnail/added.jpg',
+        large: 'https://wx1.sinaimg.cn/large/added.jpg',
+        width: 1200,
+        height: 900,
+      );
+
+      await tester.pumpWidget(
+        _host(
+          EditHistoryPage(
+            mid: '6101',
+            loader: (page, loadedBefore) async => const EditHistoryPageData(
+              total: 2,
+              versions: [
+                EditVersion(
+                  createdAt: '2026-11-28 12:30',
+                  textHtml: '同一段正文',
+                  pics: [kept, added],
+                ),
+                EditVersion(
+                  createdAt: '2026-11-28 12:00',
+                  textHtml: '同一段正文',
+                  pics: [kept, removed],
+                ),
+              ],
+            ),
+          ),
+          settings: settings,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 当前版本：保留图、新增图 + 追加的已删除旧图。
+      expect(find.byType(PicGrid), findsNWidgets(2));
+      final currentGrid = tester.widget<PicGrid>(find.byType(PicGrid).first);
+      expect(currentGrid.pics.map((p) => p.large).toList(), [
+        kept.large,
+        added.large,
+        removed.large,
+      ]);
+
+      // 新增图右上角：带边框和浅色背景的「新增」。
+      expect(find.text('新增'), findsOneWidget);
+      expect(find.text('删除'), findsOneWidget);
+      final addedBox = tester.widget<DecoratedBox>(
+        find
+            .ancestor(of: find.text('新增'), matching: find.byType(DecoratedBox))
+            .first,
+      );
+      final addedDeco = addedBox.decoration as BoxDecoration;
+      expect(addedDeco.border, isNotNull, reason: '新增提示应有边框');
+      expect(
+        addedDeco.color?.a,
+        greaterThan(0.8),
+        reason: '新增提示应有浅色背景',
+      );
+      final gridRect = tester.getRect(find.byType(PicGrid).first);
+      final addedRect = tester.getRect(find.text('新增'));
+      expect(addedRect.center.dx, greaterThan(gridRect.center.dx));
+      expect(addedRect.center.dy, lessThan(gridRect.center.dy));
+
+      // 删除图：压暗遮罩 + 红色「删除」。
+      final removedText = tester.widget<Text>(find.text('删除'));
+      expect(removedText.style?.color, const Color(0xFFFF4D4F));
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is ColoredBox && widget.color == const Color(0x99000000),
+        ),
+        findsOneWidget,
+        reason: '被删除的图片应盖一层遮罩',
+      );
+
+      // 初始版本没有更旧版本可比对，不显示新增 / 删除标记。
+      expect(
+        find.text('新增'),
+        findsOneWidget,
+        reason: '初始版本的图片不应被标为新增',
+      );
+    });
   });
 }

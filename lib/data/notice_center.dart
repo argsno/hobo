@@ -353,6 +353,17 @@ class NoticeCenter extends ChangeNotifier {
     }
   }
 
+  /// 后台补拉任务已经发过通知的条目：记为「已提醒」，进应用后不再重复弹横幅与通知。
+  void seedAnnounced(Iterable<String> ids) {
+    final fresh = [
+      for (final id in ids)
+        if (id.isNotEmpty && !_announced.contains(id)) id,
+    ];
+    if (fresh.isEmpty) return;
+    _rememberAnnounced(fresh);
+    _persist();
+  }
+
   /// 记一条已读；返回是否真的变过（调用方据此决定要不要刷新界面）。
   bool markSeen(String id) {
     if (id.isEmpty || !_seen.add(id)) return false;
@@ -372,6 +383,20 @@ class NoticeCenter extends ChangeNotifier {
     _rememberSeen(unread);
     _persist();
     notifyListeners();
+  }
+
+  /// 只看「评论」或「赞」其中一个分栏时，把该类的未读清掉（消息页切到对应分栏即视为看过）。
+  bool markKindSeen(NoticeKind kind) {
+    final unread = [
+      for (final item in _items)
+        if (item.kind == kind && isUnread(item.id)) item.id,
+    ];
+    if (unread.isEmpty) return false;
+    _seen.addAll(unread);
+    _rememberSeen(unread);
+    _persist();
+    notifyListeners();
+    return true;
   }
 
   Future<(NoticeBatch<T>?, Object?)> _fetch<T>(

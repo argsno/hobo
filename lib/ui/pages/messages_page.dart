@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 
 import '../../data/html_text.dart';
 import '../../data/models.dart';
+import '../../data/notice_center.dart';
 import '../../data/repo.dart';
 import '../../data/store.dart';
+import '../../data/unread_badges.dart';
 import '../routes.dart';
 import '../widgets/capsule.dart';
 import '../widgets/common.dart';
@@ -56,6 +58,20 @@ class _MessagesPageState extends State<MessagesPage>
   int _tab = 0;
 
   @override
+  void initState() {
+    super.initState();
+    // 进消息页默认落在「@我」，这一屏看过了就把 @我 未读清掉。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _markAtMeSeen();
+    });
+  }
+
+  void _markAtMeSeen() {
+    if (_tab != 0) return;
+    maybeReadUnreadBadges(context)?.markAtMeSeen();
+  }
+
+  @override
   void dispose() {
     _pager.dispose();
     _bus.dispose();
@@ -74,6 +90,31 @@ class _MessagesPageState extends State<MessagesPage>
       _tab = tab;
       _mounted.add(tab);
     });
+    if (tab == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _markAtMeSeen();
+      });
+    } else {
+      // 切到别的分栏顺带刷新一下未读，并把这一栏「看过」的通知清掉，
+      // 顶栏胶囊与底栏角标才会跟着变。
+      _markTabSeen(tab);
+      maybeReadUnreadBadges(context)?.refresh();
+    }
+  }
+
+  /// 评论 / 赞分栏看过即视为已读。
+  void _markTabSeen(int tab) {
+    final kind = switch (tab) {
+      1 => NoticeKind.comment,
+      2 => NoticeKind.like,
+      _ => null,
+    };
+    if (kind == null) return;
+    try {
+      context.read<NoticeCenter>().markKindSeen(kind);
+    } on ProviderNotFoundException {
+      // 单测 / 未挂通知中心时忽略。
+    }
   }
 
   Widget _pageFor(int index) => switch (index) {
@@ -86,6 +127,12 @@ class _MessagesPageState extends State<MessagesPage>
   @override
   Widget build(BuildContext context) {
     final hasSession = context.select<Repo, bool>((r) => r.hasSession());
+    final unread = maybeWatchUnreadBadges(context);
+    final counts = <int>[unread?.atMe ?? 0, unread?.comment ?? 0, unread?.like ?? 0, unread?.dm ?? 0];
+    final segments = <(int, String)>[
+      for (final (index, base) in _segments)
+        (index, UnreadBadges.tabLabel(base, counts[index])),
+    ];
     return PrismScaffold(
       bar: HoboAppBar(
         // 四格胶囊要落在整条顶栏的正中：默认布局的「中间」被右侧刷新键挤掉一块，
@@ -97,12 +144,15 @@ class _MessagesPageState extends State<MessagesPage>
             value: _tab,
             onChanged: _select,
             pageController: _pager,
-            segments: _segments,
+            segments: segments,
           ),
         ),
         actions: [
           IconButton(
-            onPressed: _bus.bump,
+            onPressed: () {
+              _bus.bump();
+              maybeReadUnreadBadges(context)?.refresh(force: true);
+            },
             tooltip: '刷新',
             icon: const GlyphIcon(HoboGlyphs.refresh, size: 22),
           ),
@@ -270,7 +320,13 @@ class _AtMeTabState extends State<_AtMeTab> with TickerProviderStateMixin {
         createdAt: comment.createdAt,
         html: comment.textHtml,
         status: comment.status,
-        onOpen: _openStatusOf(context, comment.status),
+        // 点评论通知进原微博后直接落在这一条评论上；楼中楼回复则进楼中楼定位。
+        onOpen: _openStatusOf(
+          context,
+          comment.status,
+          commentId: comment.id,
+          rootCommentId: _replyRootOf(comment),
+        ),
         onUser: (user) => openUser(context, user),
         onLink: (url) => handleLink(context, url),
       ),
@@ -299,7 +355,13 @@ class _CommentsTab extends StatelessWidget {
         createdAt: comment.createdAt,
         html: comment.textHtml,
         status: comment.status,
-        onOpen: _openStatusOf(context, comment.status),
+        // 点评论通知进原微博后直接落在这一条评论上；楼中楼回复则进楼中楼定位。
+        onOpen: _openStatusOf(
+          context,
+          comment.status,
+          commentId: comment.id,
+          rootCommentId: _replyRootOf(comment),
+        ),
         onUser: (user) => openUser(context, user),
         onLink: (url) => handleLink(context, url),
       ),
@@ -336,7 +398,15 @@ class _LikesTab extends StatelessWidget {
           createdAt: notice.createdAt,
           html: commentHtml,
           status: target,
-          onOpen: _openStatusOf(context, target),
+          // 赞的是评论就定位到那条评论，赞的是微博则停在评论区顶部。
+          onOpen: _openStatusOf(
+            context,
+            target,
+            commentId: notice.isCommentLike ? notice.comment?.id : null,
+            rootCommentId: notice.isCommentLike
+                ? _replyRootOf(notice.comment)
+                : null,
+          ),
           onUser: (user) => openUser(context, user),
           onLink: (url) => handleLink(context, url),
         );
@@ -352,11 +422,38 @@ String chatPreview(String text) {
   return plain.isEmpty ? '[图片]' : plain;
 }
 
+/// 楼中楼回复返回它所属楼层的顶层评论 id；顶层评论 / 微博赞返回 null。
+///
+/// 接口带 `rootid` 时直接用；个别消息接口只带「被回复的评论」，就退回用它
+/// 当楼层 id（直接回复顶层评论时两者是同一个）。
+String? _replyRootOf(Comment? comment) {
+  if (comment == null) return null;
+  if (comment.isReply) return comment.rootId;
+  final parent = comment.reply?.id ?? '';
+  if (comment.rootId.isEmpty && parent.isNotEmpty && parent != comment.id) {
+    return parent;
+  }
+  return null;
+}
+
 /// 点卡片进被评论 / 被赞的那条微博；微博已删就没什么可进的。
-VoidCallback? _openStatusOf(BuildContext context, Status? status) =>
-    status == null || status.id.isEmpty
+/// 带 [commentId] 时详情页会滚到对应评论的位置；[rootCommentId] 非空表示
+/// 目标是楼中楼回复，会进一步打开楼中楼并定位到这条回复。
+VoidCallback? _openStatusOf(
+  BuildContext context,
+  Status? status, {
+  String? commentId,
+  String? rootCommentId,
+}) => status == null || status.id.isEmpty
     ? null
-    : () => openStatus(context, status);
+    : () => commentId != null && commentId.isNotEmpty
+    ? openStatusComment(
+        context,
+        status,
+        commentId,
+        rootCommentId: rootCommentId ?? '',
+      )
+    : openStatus(context, status);
 
 /// 私信会话列表。
 class _DmTab extends StatefulWidget {

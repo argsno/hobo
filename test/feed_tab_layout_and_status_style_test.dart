@@ -1,0 +1,402 @@
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hobo/data/follow_tags.dart';
+import 'package:hobo/data/models.dart' show Status, User;
+import 'package:hobo/data/repo.dart';
+import 'package:hobo/data/settings.dart';
+import 'package:hobo/data/store.dart';
+import 'package:hobo/ui/chrome.dart';
+import 'package:hobo/ui/localizations.dart';
+import 'package:hobo/ui/pages/feed_page.dart';
+import 'package:hobo/ui/pages/settings_page.dart';
+import 'package:hobo/ui/theme.dart';
+import 'package:hobo/ui/widgets/common.dart';
+import 'package:hobo/ui/widgets/status_card.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Status _status(String id, String text) => Status(
+  id: id,
+  mid: id,
+  textHtml: text,
+  createdAt: '2026-12-14 10:00:00',
+  source: '',
+);
+
+Widget _host(
+  Settings settings,
+  Store store,
+  FollowTags tags,
+  Repo repo,
+  Widget home,
+) {
+  return MultiProvider(
+    providers: [
+      ChangeNotifierProvider.value(value: settings),
+      Provider.value(value: store),
+      ChangeNotifierProvider.value(value: tags),
+      ChangeNotifierProvider.value(value: repo),
+      ChangeNotifierProvider.value(value: ChromeController()),
+    ],
+    child: PrismApp(
+      theme: hoboTheme(brightness: Brightness.light, accentArgb: 0),
+      localizationsDelegates: HoboUiLocalizations.delegates,
+      supportedLocales: const [Locale('zh', 'CN')],
+      locale: const Locale('zh', 'CN'),
+      builder: (context, inner) => ViewScope(
+        size: MediaQuery.sizeOf(context),
+        isMobile: true,
+        child: inner ?? const SizedBox.shrink(),
+      ),
+      home: home,
+    ),
+  );
+}
+
+void main() {
+  late Directory tmp;
+  late Settings settings;
+  late Store store;
+  late FollowTags tags;
+  late Repo repo;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    settings = Settings(prefs);
+    tmp = Directory.systemTemp.createTempSync('hobo_layout_style_test_');
+    store = await Store.open(tmp);
+    tags = FollowTags(store);
+    repo = Repo(store: store, settings: settings, followTags: tags);
+  });
+
+  tearDown(() {
+    repo.dispose();
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  });
+
+  test('栏目展示方式与微博展示风格默认与持久化', () async {
+    expect(settings.feedTabLayout, FeedTabLayout.flat);
+    expect(settings.statusDisplayStyle, StatusDisplayStyle.card);
+    expect(FeedTabLayout.fromKey('folded'), FeedTabLayout.folded);
+    expect(StatusDisplayStyle.fromKey('flat'), StatusDisplayStyle.flat);
+    expect(FeedTabLayout.fromKey('unknown'), FeedTabLayout.flat);
+    expect(StatusDisplayStyle.fromKey('unknown'), StatusDisplayStyle.card);
+
+    settings
+      ..applyFeedTabLayout(FeedTabLayout.folded)
+      ..applyStatusDisplayStyle(StatusDisplayStyle.flat);
+    final reloaded = Settings(await SharedPreferences.getInstance());
+    expect(reloaded.feedTabLayout, FeedTabLayout.folded);
+    expect(reloaded.statusDisplayStyle, StatusDisplayStyle.flat);
+    expect(reloaded.foldedFeedTabs, isTrue);
+    expect(reloaded.flatStatusStyle, isTrue);
+  });
+
+  testWidgets('设置-浏览里两个新设置项可切换', (tester) async {
+    await tester.pumpWidget(
+      _host(settings, store, tags, repo, const SettingsPage()),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('微博页栏目'), 240);
+    await tester.pumpAndSettle();
+    expect(find.text('微博页栏目'), findsOneWidget);
+    expect(find.text('栏目展示方式'), findsOneWidget);
+    expect(find.text('微博展示风格'), findsOneWidget);
+
+    HoboRow rowOf(String title) => tester.widget<HoboRow>(
+      find.ancestor(
+        of: find.text(title),
+        matching: find.byType(HoboRow),
+      ).first,
+    );
+
+    rowOf('栏目展示方式').onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.text('平铺'), findsWidgets);
+    expect(find.text('折叠'), findsWidgets);
+    await tester.tap(find.text('折叠').last);
+    await tester.pumpAndSettle();
+    expect(settings.feedTabLayout, FeedTabLayout.folded);
+
+    rowOf('微博展示风格').onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.text('卡片'), findsWidgets);
+    expect(find.text('扁平'), findsWidgets);
+    await tester.tap(find.text('扁平').last);
+    await tester.pumpAndSettle();
+    expect(settings.statusDisplayStyle, StatusDisplayStyle.flat);
+  });
+
+  testWidgets('扁平风格下微博卡片无底色无边框，卡片风格保持原样', (tester) async {
+    final status = _status('s1', '这是一条测试微博');
+    Widget card() => _host(settings, store, tags, repo, StatusCard(status: status));
+
+    await tester.pumpWidget(card());
+    await tester.pumpAndSettle();
+    final normal = tester.widget<HoboCard>(find.byType(HoboCard).first);
+    expect(normal.fill, isNull);
+    expect(normal.border, isNull);
+    expect(normal.padding, const EdgeInsets.all(16));
+
+    settings.applyStatusDisplayStyle(StatusDisplayStyle.flat);
+    await tester.pumpWidget(card());
+    await tester.pumpAndSettle();
+    final flat = tester.widget<HoboCard>(find.byType(HoboCard).first);
+    expect(flat.fill, const Color(0x00000000));
+    expect(flat.border, BorderSide.none);
+    expect(flat.padding.horizontal, 0);
+  });
+
+  testWidgets('折叠模式下顶栏显示当前范围，下拉框与栏目选择一致', (tester) async {
+    settings
+      ..applyVisibleFeedTabs(['follow', 'recommend', 'favorites', 'nearby'])
+      ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
+      ..applyFeedTabKey('recommend')
+      ..applyFeedTabLayout(FeedTabLayout.folded);
+
+    await tester.pumpWidget(_host(settings, store, tags, repo, const FeedPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('微博'), findsOneWidget);
+    expect(find.text('推荐'), findsWidgets);
+    final rowsBefore = find.byType(HoboRow);
+    expect(rowsBefore, findsNothing);
+
+    // 点顶栏「微博 · 推荐」展开下拉框，选项应来自可见栏目。
+    await tester.tap(find.text('微博'));
+    await tester.pumpAndSettle();
+    for (final label in ['关注', '推荐', '收藏', '附近']) {
+      expect(find.text(label), findsWidgets, reason: '下拉框缺少栏目「$label」');
+    }
+
+    await tester.tap(find.text('收藏').last);
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'favorites');
+  });
+
+  testWidgets('折叠模式窄屏顶栏不溢出，右侧全部图标可见', (tester) async {
+    settings
+      ..applyVisibleFeedTabs(['follow', 'recommend', 'favorites', 'nearby'])
+      ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
+      ..applyFeedTabKey('recommend')
+      ..applyFeedTabLayout(FeedTabLayout.folded);
+
+    for (final width in [412.0, 360.0, 320.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 折叠与平铺两种模式下，右侧图标的尺寸与位置必须完全一致；
+      // 且顶栏不产生 RenderFlex overflow（黄黑条纹）。
+      final rightButtons = ['超话', '浏览历史', '收藏', '搜索', '设置'];
+      Future<Map<String, Rect>> rectsOf(FeedTabLayout layout) async {
+        settings.applyFeedTabLayout(layout);
+        await tester.pumpWidget(
+          _host(settings, store, tags, repo, const FeedPage()),
+        );
+        await tester.pumpAndSettle();
+        return {
+          for (final tooltip in rightButtons)
+            tooltip: tester.getRect(find.byTooltip(tooltip)),
+        };
+      }
+
+      final flatRects = await rectsOf(FeedTabLayout.flat);
+      final foldedRects = await rectsOf(FeedTabLayout.folded);
+      for (final tooltip in rightButtons) {
+        final flat = flatRects[tooltip]!;
+        final folded = foldedRects[tooltip]!;
+        expect(folded.width, closeTo(flat.width, 0.01),
+            reason: '「$tooltip」按钮尺寸与平铺模式不一致');
+        expect(folded.left, closeTo(flat.left, 0.01),
+            reason: '「$tooltip」按钮位置与平铺模式不一致');
+        expect(folded.right, lessThanOrEqualTo(width));
+      }
+
+      expect(find.text('推荐'), findsWidgets);
+      if (width >= 412) expect(find.text('微博'), findsOneWidget);
+
+      // 原顶栏左侧的「发微博」入口收进下拉框顶部。
+      await tester.tapAt(const Offset(40, 28));
+      await tester.pumpAndSettle();
+      expect(find.text('发微博'), findsOneWidget);
+      await tester.tapAt(Offset(width / 2, 400));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('列表页转发评论点赞操作栏行高小于详情页', (tester) async {
+    final status = _status('s1', '这是一条测试微博');
+    Widget row(bool compact) => _host(
+      settings,
+      store,
+      tags,
+      repo,
+      ActionRow(status: status, compact: compact),
+    );
+
+    await tester.pumpWidget(row(true));
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is SizedBox && widget.height == 28,
+      ),
+      findsNWidgets(3),
+    );
+
+    await tester.pumpWidget(row(false));
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is SizedBox && widget.height == 40,
+      ),
+      findsNWidgets(3),
+    );
+  });
+
+  testWidgets('扁平风格对齐国际版：头部精简、引用块浅底边框、操作栏右对齐', (tester) async {
+    const quote = Status(
+      id: 'q1',
+      mid: 'q1',
+      textHtml: '被转发的原微博正文',
+      createdAt: '2026-12-14 09:00:00',
+      source: '',
+      user: User(id: 'u2', name: '原作者'),
+      reposts: 12,
+      comments: 34,
+      attitudes: 56,
+    );
+    const status = Status(
+      id: 's9',
+      mid: 's9',
+      textHtml: '主微博正文',
+      createdAt: '2026-12-14 10:00:00',
+      source: '微博网页版',
+      user: User(id: 'u1', name: '作者'),
+      retweeted: quote,
+      reposts: 3,
+      comments: 4,
+      attitudes: 5,
+      region: '重庆',
+    );
+
+    Widget card() =>
+        _host(settings, store, tags, repo, const SizedBox(width: 400, child: StatusCard(status: status)));
+    await tester.pumpWidget(card());
+    await tester.pumpAndSettle();
+    // 卡片风格保留 IP 属地。
+    expect(find.textContaining('重庆'), findsOneWidget);
+
+    settings.applyStatusDisplayStyle(StatusDisplayStyle.flat);
+    await tester.pumpWidget(card());
+    await tester.pumpAndSettle();
+    // 扁平风格：不再显示 IP 属地与精确时间，只留时间 + 来源；
+    // 引用块改为浅色底 + 细边框的圆角卡片，不再重复堆一行统计数字。
+    expect(find.textContaining('重庆'), findsNothing);
+    expect(find.textContaining('微博网页版'), findsOneWidget);
+    expect(find.text('转发 12  评论 34  赞 56'), findsNothing);
+    expect(find.text('@原作者'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is ShapeDecoration &&
+            (widget.decoration as ShapeDecoration).shape
+                    is RoundedSuperellipseBorder &&
+            ((widget.decoration as ShapeDecoration).shape
+                        as RoundedSuperellipseBorder)
+                    .side
+                    .width ==
+                0.8 &&
+            (widget.decoration as ShapeDecoration).color != null,
+      ),
+      findsOneWidget,
+      reason: '扁平风格下被转发的原微博应带浅色背景和细边框',
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).border?.top.width == 0.8,
+      ),
+      findsOneWidget,
+      reason: '扁平列表操作栏下方应有一条细分隔线',
+    );
+    // 操作栏靠右排列，行高比卡片紧凑模式（28）略高以留出上下边距。
+    final actionRow = tester.widget<Row>(
+      find
+          .descendant(
+            of: find.byType(ActionRow),
+            matching: find.byType(Row),
+          )
+          .first,
+    );
+    expect(actionRow.mainAxisAlignment, MainAxisAlignment.end);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is SizedBox && widget.height == 34,
+      ),
+      findsNWidgets(3),
+    );
+  });
+
+  testWidgets('卡片头部：点头像/昵称进主页，点昵称右侧空白打开原博', (tester) async {
+    var opened = 0;
+    var openedUser = 0;
+    const status = Status(
+      id: 'h1',
+      mid: 'h1',
+      textHtml: '微博正文',
+      createdAt: '2026-12-14 10:00:00',
+      source: '微博网页版',
+      user: User(id: 'u1', name: '博主'),
+      region: '重庆',
+    );
+    await tester.pumpWidget(
+      _host(
+        settings,
+        store,
+        tags,
+        repo,
+        Center(
+          child: SizedBox(
+            width: 360,
+            child: StatusCard(
+              status: status,
+              onOpen: () => opened++,
+              onUser: (_) => openedUser++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 昵称文字：进博主主页。
+    await tester.tap(find.text('博主'));
+    await tester.pump();
+    expect(openedUser, 1);
+    expect(opened, 0);
+
+    // 昵称同一行右侧的空白：打开原博，而不是主页。
+    final card = tester.getRect(find.byType(HoboCard).first);
+    final name = tester.getRect(find.text('博主'));
+    await tester.tapAt(Offset(card.right - 12, name.center.dy));
+    await tester.pump();
+    expect(opened, 1, reason: '昵称右侧空白应打开原博');
+    expect(openedUser, 1, reason: '空白区不应触发博主主页');
+
+    // 时间/来源行同样属于空白，落到原博。
+    await tester.tapAt(tester.getCenter(find.textContaining('微博网页版')));
+    await tester.pump();
+    expect(opened, 2);
+    expect(openedUser, 1);
+  });
+}

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -34,6 +35,9 @@ class DetailPage extends StatefulWidget {
     this.mid = '',
     this.status,
     this.initialDraft,
+    this.focusComments = false,
+    this.focusCommentId,
+    this.focusRootCommentId,
   });
 
   final String statusId;
@@ -44,6 +48,16 @@ class DetailPage extends StatefulWidget {
 
   /// 从草稿箱点进来继续编辑的评论 / 回复 / 转发草稿。
   final Draft? initialDraft;
+
+  /// 从列表点「评论」进来：打开后直接滚到评论区顶部，而不是停在正文。
+  final bool focusComments;
+
+  /// 从消息页点评论通知进来：打开后滚到这一条评论的位置。
+  final String? focusCommentId;
+
+  /// 目标评论是楼中楼回复时，它所属的顶层评论（楼层）id：
+  /// 详情页找到这一楼后自动打开楼中楼，并定位到 [focusCommentId]。
+  final String? focusRootCommentId;
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -161,7 +175,120 @@ class _DetailPageState extends State<DetailPage> {
       if (_tab == _DetailTab.reposts) _loadReposts(),
       if (_tab == _DetailTab.likes) _loadLikes(),
     ]);
+    await _loadUntilTargetComment();
     _maybeOpenInitialDraft();
+    _scheduleFocusComments();
+  }
+
+  /// 消息页点某条评论进来时，目标评论可能不在第一页，继续翻页把它找出来
+  /// （最多翻 4 页，找不到就退回停在评论区顶部）。
+  /// 要在顶层评论里找的目标：楼中楼回复找它所属的楼层，否则直接找评论本身。
+  String get _focusLookupId {
+    final root = widget.focusRootCommentId ?? '';
+    if (root.isNotEmpty && root != '0') return root;
+    return widget.focusCommentId ?? '';
+  }
+
+  Future<void> _loadUntilTargetComment() async {
+    final target = _focusLookupId;
+    if (target.isEmpty) return;
+    var pages = 0;
+    while (mounted &&
+        pages < 4 &&
+        !_end &&
+        !_loadingComments &&
+        !_comments.any((c) => c.id == target)) {
+      pages++;
+      await _loadComments(more: true);
+    }
+  }
+
+  /// 评论区锚点：从列表点「评论」进来时滚到这颗胶囊（评论 / 转发 / 赞）顶端。
+  final GlobalKey _commentsAnchor = GlobalKey();
+
+  /// 目标评论的锚点：带 focusCommentId 进来时挂到那一条评论块上。
+  final GlobalKey _targetCommentKey = GlobalKey();
+  bool _didFocusComments = false;
+  int _focusRetries = 0;
+
+  bool get _wantsFocusComments =>
+      widget.focusComments ||
+      (widget.focusCommentId ?? '').isNotEmpty ||
+      (widget.focusRootCommentId ?? '').isNotEmpty;
+
+  /// 滚到目标评论 / 评论区顶部，只做一次；等评论布局完成后才滚。
+  void _scheduleFocusComments() {
+    if (!_wantsFocusComments || _didFocusComments) return;
+    _focusRetries = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tryFocusComments());
+  }
+
+  void _tryFocusComments() {
+    if (!mounted || _didFocusComments) return;
+    final rootId = widget.focusRootCommentId ?? '';
+    BuildContext? anchorContext;
+    if (rootId.isNotEmpty && rootId != '0') {
+      // 楼中楼回复：先找到它所属的楼层，再打开楼中楼并定位到那条回复。
+      final floor = _comments.indexWhere((c) => c.id == rootId);
+      if (floor >= 0) {
+        _didFocusComments = true;
+        final root = _comments[floor];
+        openReplies(
+          context,
+          statusId: widget.statusId,
+          mid: _status?.mid ?? widget.mid,
+          comment: root,
+          authorId: _status?.user?.id ?? '',
+          focusReplyId: widget.focusCommentId,
+        );
+        return;
+      }
+      // 楼层没找到（被删 / 被过滤）：退回停在评论区顶部。
+      anchorContext = _commentsAnchor.currentContext;
+    } else {
+      final targetId = widget.focusCommentId ?? '';
+      // 有目标评论且它确实在这一列里：等它的块挂载后再取锚点；
+      // 实在挂不上（被屏蔽规则隐藏等）就退回评论区顶部。
+      if (targetId.isNotEmpty && _comments.any((c) => c.id == targetId)) {
+        anchorContext = _targetCommentKey.currentContext;
+        if (anchorContext == null && _focusRetries < 20) {
+          _focusRetries++;
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _tryFocusComments(),
+          );
+          WidgetsBinding.instance.scheduleFrame();
+          return;
+        }
+      }
+      anchorContext ??= _commentsAnchor.currentContext;
+    }
+    final anchor = anchorContext?.findRenderObject();
+    if (anchorContext == null || anchor == null || !anchor.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(anchor);
+    final scrollable = Scrollable.maybeOf(anchorContext);
+    if (viewport == null || scrollable == null) return;
+    final position = scrollable.position;
+    if (!position.hasPixels || !position.hasViewportDimension) return;
+    _didFocusComments = true;
+    // 详情页顶栏是浮在滚动内容上方的（body 从 y=0 开始，顶栏占掉 appBarInset），
+    // 直接 ensureVisible(alignment: 0) 会把锚点顶到顶栏后面、内容被遮掉半截；
+    // 这里把锚点对齐到顶栏下沿，再留 4dp 间距。
+    final topChrome = context.appBarInset + 4;
+    final reveal = viewport.getOffsetToReveal(anchor, 0.0).offset;
+    final target = (reveal - topChrome)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    final reduceMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    unawaited(
+      position.animateTo(
+        target,
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   void _switchDetailTab(_DetailTab tab) {
@@ -621,11 +748,22 @@ class _DetailPageState extends State<DetailPage> {
         ),
       );
     }
-    final padding = EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 24);
-    final (:commentStyle, :commentSpacing) = context.select<
+    final (:commentStyle, :commentSpacing, :flatStatus) = context.select<
       Settings,
-      ({CommentStyle commentStyle, double commentSpacing})
-    >((s) => (commentStyle: s.commentStyle, commentSpacing: s.commentSpacing));
+      ({
+        CommentStyle commentStyle,
+        double commentSpacing,
+        bool flatStatus,
+      })
+    >(
+      (s) => (
+        commentStyle: s.commentStyle,
+        commentSpacing: s.commentSpacing,
+        flatStatus: s.flatStatusStyle,
+      ),
+    );
+    final side = flatStatus ? 10.0 : 16.0;
+    final padding = EdgeInsets.fromLTRB(side, pageTopInset(context), side, 24);
     BlockMatcher matcher = BlockMatcher.empty;
     try {
       matcher = context.watch<BlockList>().matcher;
@@ -735,15 +873,18 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ],
       const SizedBox(height: 14),
-      HoboCapsule<_DetailTab>(
-        value: _tab,
-        onChanged: _switchDetailTab,
-        height: 38,
-        segments: [
-          (_DetailTab.comments, '评论 ${formatCount(status.comments)}'),
-          (_DetailTab.reposts, '转发 ${formatCount(status.reposts)}'),
-          (_DetailTab.likes, '赞 ${formatCount(status.attitudes)}'),
-        ],
+      KeyedSubtree(
+        key: _commentsAnchor,
+        child: HoboCapsule<_DetailTab>(
+          value: _tab,
+          onChanged: _switchDetailTab,
+          height: 38,
+          segments: [
+            (_DetailTab.comments, '评论 ${formatCount(status.comments)}'),
+            (_DetailTab.reposts, '转发 ${formatCount(status.reposts)}'),
+            (_DetailTab.likes, '赞 ${formatCount(status.attitudes)}'),
+          ],
+        ),
       ),
       const SizedBox(height: 8),
       ConstrainedBox(
@@ -842,6 +983,8 @@ class _DetailPageState extends State<DetailPage> {
                         ? HoboGlyphs.bookmark
                         : HoboGlyphs.bookmarkOutline,
                     size: 18,
+                    // 已收藏用实心书签，未收藏保留双层线轮廓。
+                    fill: isFavorited ? 1 : 0,
                     color: isFavorited
                         ? context.colorScheme.primary
                         : context.colorScheme.onSurfaceVariant,
@@ -871,6 +1014,48 @@ class _DetailPageState extends State<DetailPage> {
       const SizedBox(height: 4),
     ];
     final ownUid = context.read<Repo>().session?.uid ?? '';
+    // 消息页点某条评论进来时要定位到它：这一条挂上锚点 key。
+    final focusTargetId = widget.focusCommentId ?? '';
+    Widget buildCommentTile(int i) {
+      final comment = visibleComments[i];
+      final isOwn = ownUid.isNotEmpty && ownUid == comment.user?.id;
+      final isTarget = focusTargetId.isNotEmpty && comment.id == focusTargetId;
+      return CommentTile(
+        key: isTarget
+            ? _targetCommentKey
+            : ValueKey(comment.id.isEmpty ? 'c$i' : comment.id),
+        comment: comment,
+        floor: i + 1,
+        authorId: status.user?.id ?? '',
+        style: commentStyle,
+        spacing: commentSpacing,
+        onReply: () => _reply(comment),
+        onLike: () => _likeComment(comment),
+        onUser: (user) => openUser(context, user),
+        onLink: (url) => handleLink(context, url),
+        onOpenImage: (pics, index) =>
+            openImages(context, pics: pics, index: index),
+        onLongPressImage: (pics, index) =>
+            showImageActions(context, pics: pics, index: index),
+        // 长按一条评论取文字，点按仍是点赞 / 回复那一排。
+        onLongPress: () => showCommentActions(
+          context,
+          comment,
+          onReply: () => _reply(comment),
+          isOwn: isOwn,
+          onDelete: isOwn ? () => _deleteComment(comment) : null,
+        ),
+        // 「查看全部 N 条回复」展开这一层的全部回复。
+        onOpenReplies: () => openReplies(
+          context,
+          statusId: status.id,
+          mid: status.mid,
+          comment: comment,
+          authorId: status.user?.id ?? '',
+        ),
+      );
+    }
+
     return HoboRefresh(
       onRefresh: _loadAll,
       topInset: padding.top,
@@ -886,7 +1071,14 @@ class _DetailPageState extends State<DetailPage> {
               padding.right,
               0,
             ),
-            sliver: SliverList(delegate: SliverChildListDelegate(headerWidgets)),
+            // 整块 header 一次性构建（而不是 SliverList 懒构建）：评论区胶囊在长文时
+            // 位于首屏之外，只有始终建好才能拿到锚点做 ensureVisible 定位。
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: headerWidgets,
+              ),
+            ),
           ),
           if (_tab == _DetailTab.comments) ...[
             if (_loadingComments && visibleComments.isEmpty)
@@ -910,48 +1102,27 @@ class _DetailPageState extends State<DetailPage> {
                   ),
                 ),
               )
-            else
+            else if (focusTargetId.isEmpty)
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: padding.left),
                 sliver: SliverList.builder(
                   itemCount: visibleComments.length,
-                  itemBuilder: (context, i) {
-                    final comment = visibleComments[i];
-                    final isOwn =
-                        ownUid.isNotEmpty && ownUid == comment.user?.id;
-                    return CommentTile(
-                      key: ValueKey(comment.id.isEmpty ? 'c$i' : comment.id),
-                      comment: comment,
-                      floor: i + 1,
-                      authorId: status.user?.id ?? '',
-                      style: commentStyle,
-                      spacing: commentSpacing,
-                      onReply: () => _reply(comment),
-                      onLike: () => _likeComment(comment),
-                      onUser: (user) => openUser(context, user),
-                      onLink: (url) => handleLink(context, url),
-                      onOpenImage: (pics, index) =>
-                          openImages(context, pics: pics, index: index),
-                      onLongPressImage: (pics, index) =>
-                          showImageActions(context, pics: pics, index: index),
-                      // 长按一条评论取文字，点按仍是点赞 / 回复那一排。
-                      onLongPress: () => showCommentActions(
-                        context,
-                        comment,
-                        onReply: () => _reply(comment),
-                        isOwn: isOwn,
-                        onDelete: isOwn ? () => _deleteComment(comment) : null,
-                      ),
-                      // 「查看全部 N 条回复」展开这一层的全部回复。
-                      onOpenReplies: () => openReplies(
-                        context,
-                        statusId: status.id,
-                        mid: status.mid,
-                        comment: comment,
-                        authorId: status.user?.id ?? '',
-                      ),
-                    );
-                  },
+                  itemBuilder: (context, i) => buildCommentTile(i),
+                ),
+              )
+            else
+              // 带目标评论进来时整列一次性构建：SliverList 懒构建会让屏幕外的
+              // 目标评论块根本没挂载，拿不到锚点也就滚不过去。
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: padding.left),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < visibleComments.length; i++)
+                        buildCommentTile(i),
+                    ],
+                  ),
                 ),
               ),
             if (_comments.isNotEmpty)

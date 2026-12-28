@@ -10,8 +10,10 @@ import '../data/notice_center.dart';
 import '../data/custom_images.dart';
 import '../data/launch_action.dart';
 import '../data/network_type.dart';
+import '../data/notifications.dart';
 import '../data/repo.dart';
 import '../data/settings.dart';
+import '../data/unread_badges.dart';
 import '../data/update.dart';
 import '../platform_support.dart';
 import 'chrome.dart';
@@ -72,6 +74,8 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startHeartbeatTimer();
     LaunchBridge.attach(_handleLaunchAction);
+    SystemNotifications.attach();
+    SystemNotifications.onTap = _onNotificationTap;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(NetworkType.refresh());
       unawaited(_checkAutoUpdate());
@@ -80,8 +84,18 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
       // 通知中心起来以后自己排定时拉取，新通知回到这里弹横幅。
       final center = context.read<NoticeCenter>();
       _notices = center..onHeadsUp = _onHeadsUp;
-      center.bootstrap();
+      unawaited(_bootNoticeCenter(center));
     });
+  }
+
+  /// 先把后台补拉任务已通知过的条目记为「已提醒」，再启动通知中心：
+  /// 否则用户点通知进应用时，通知中心会把同一批互动再弹一遍。
+  Future<void> _bootNoticeCenter(NoticeCenter center) async {
+    final notified = await SystemNotifications.consumeBackgroundNotified();
+    if (notified.isNotEmpty) center.seedAnnounced(notified);
+    if (!mounted) return;
+    center.bootstrap();
+    unawaited(maybeReadUnreadBadges(context)?.refresh(force: true));
   }
 
   void _startHeartbeatTimer() {
@@ -106,6 +120,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
       if (!mounted) return;
       unawaited(NetworkType.refresh());
       unawaited(context.read<Repo>().refreshSessionIfStale(syncWebView: false));
+      unawaited(maybeReadUnreadBadges(context)?.refresh(force: true));
       unawaited(_checkClipboardLink());
       _startHeartbeatTimer();
     } else if (state == AppLifecycleState.paused) {
@@ -117,16 +132,31 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
     }
   }
 
-  /// 新通知：顶上弹一条 prism 横幅，点开进通知中心。
+  /// 点击系统通知栏消息：回到通知中心。
+  void _onNotificationTap(String payload) {
+    if (!mounted) return;
+    if (payload.isEmpty || payload == 'notice_center') {
+      openNoticeCenter(context);
+    }
+  }
+
+  /// 新通知：发系统通知栏消息，并在主界面额外弹一条 prism 横幅。
   void _onHeadsUp(List<NoticeItem> fresh) {
     if (!mounted || fresh.isEmpty) return;
-    // 只在主界面（没有盖着别的页面）弹，别在图看页、登录页上面挡一层。
-    if (ModalRoute.of(context)?.isCurrent != true) return;
     final first = fresh.first;
     final name = first.user?.name ?? '有人';
     final text = fresh.length == 1
         ? '$name ${first.action}'
         : '$name ${first.action}，还有 ${fresh.length - 1} 条新通知';
+    unawaited(
+      SystemNotifications.show(
+        title: 'Hobo 新通知',
+        body: text,
+        payload: 'notice_center',
+      ),
+    );
+    // 只在主界面（没有盖着别的页面）弹，别在图看页、登录页上面挡一层。
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     BannerHost.maybeOf(context)?.show(
       text,
       onTap: () {
@@ -222,6 +252,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     LaunchBridge.detach();
+    SystemNotifications.onTap = null;
     _heartbeatTimer?.cancel();
     _exitTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -317,6 +348,8 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // 底栏「消息」的未读角标；未挂载时（单测）为 null，不显示角标。
+    final unread = maybeWatchUnreadBadges(context);
     // 只订阅壳层真正关心的字段：避免滚动显隐底栏或无关设置/Cookie 更新重建整棵四栏页面树。
     final (:hasSession, :uid, :ownAvatar) = context
         .select<Repo, ({bool hasSession, String uid, String ownAvatar})>(
@@ -450,9 +483,10 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
               glyph: HoboGlyphs.explore,
               label: '发现',
             ),
-            const NavigationDockDestination(
+            NavigationDockDestination(
               glyph: HoboGlyphs.messages,
               label: '消息',
+              badge: UnreadBadges.badgeText(unread?.messageTotal ?? 0),
             ),
             NavigationDockDestination(
               glyph: HoboGlyphs.person,

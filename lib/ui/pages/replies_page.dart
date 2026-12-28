@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -20,12 +23,21 @@ class RepliesPage extends StatefulWidget {
     required this.mid,
     required this.comment,
     this.authorId = '',
+    this.focusReplyId,
+    this.resolveRoot = false,
   });
 
   final String statusId;
   final String mid;
   final Comment comment;
   final String authorId;
+
+  /// 从回复通知进来时要定位的那条楼中楼回复 id。
+  final String? focusReplyId;
+
+  /// [comment] 只是带 id 的占位（从通知直接进楼中楼时没有楼层正文），
+  /// 需要本页回源拉取这条楼层评论的完整内容。
+  final bool resolveRoot;
 
   @override
   State<RepliesPage> createState() => _RepliesPageState();
@@ -45,10 +57,60 @@ class _RepliesPageState extends State<RepliesPage> {
   int _dryMore = 0;
   String? _error;
 
+  /// 目标回复的锚点：带 focusReplyId 进来时挂到那一条回复块上。
+  final GlobalKey _targetReplyKey = GlobalKey();
+  bool _didFocusReply = false;
+  int _focusRetries = 0;
+
+  /// 楼层评论是否已经拉到完整内容（resolveRoot 为 false 时天然就是完整的）。
+  bool _rootReady = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  /// 从通知直接进楼中楼时没有楼层正文：回源翻几页顶层评论把这一层找出来。
+  Future<void> _resolveRoot() async {
+    if (!widget.resolveRoot || _rootReady) return;
+    final target = _root.id;
+    final repo = context.read<Repo>();
+    try {
+      var page = await repo.comments(widget.statusId, mid: widget.mid);
+      Comment? found = _findRoot(page.items, target);
+      var pages = 0;
+      while (found == null &&
+          mounted &&
+          pages < 4 &&
+          page.maxId.isNotEmpty &&
+          page.maxId != '0') {
+        pages++;
+        page = await repo.comments(
+          widget.statusId,
+          mid: widget.mid,
+          maxId: page.maxId,
+          maxIdType: page.maxIdType,
+          page: pages + 1,
+        );
+        found = _findRoot(page.items, target);
+      }
+      if (!mounted) return;
+      setState(() {
+        if (found != null) _root = found;
+        _rootReady = found != null;
+      });
+    } on Object {
+      // 楼层没拉到不影响看回复：只是顶部不显示楼层评论块。
+      if (mounted) setState(() => _rootReady = false);
+    }
+  }
+
+  Comment? _findRoot(List<Comment> items, String target) {
+    for (final c in items) {
+      if (c.id == target) return c;
+    }
+    return null;
   }
 
   Future<void> _load({bool more = false}) async {
@@ -61,6 +123,8 @@ class _RepliesPageState extends State<RepliesPage> {
         _error = null;
       }
     });
+    if (!more) await _resolveRoot();
+    if (!mounted) return;
     try {
       final prevMax = _maxId;
       final page = await context.read<Repo>().commentReplies(
@@ -92,6 +156,11 @@ class _RepliesPageState extends State<RepliesPage> {
         _loading = false;
         _loadingMore = false;
       });
+      if (!more) {
+        // 目标回复可能在后几页；找到后等它布局出来再定位。
+        await _loadUntilTargetReply();
+        _scheduleFocusReply();
+      }
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -100,6 +169,66 @@ class _RepliesPageState extends State<RepliesPage> {
         _loadingMore = false;
       });
     }
+  }
+
+  Future<void> _loadUntilTargetReply() async {
+    final target = widget.focusReplyId ?? '';
+    if (target.isEmpty) return;
+    var pages = 0;
+    while (mounted &&
+        pages < 4 &&
+        !_atEnd &&
+        !_loadingMore &&
+        !_replies.any((r) => r.id == target)) {
+      pages++;
+      await _load(more: true);
+    }
+  }
+
+  void _scheduleFocusReply() {
+    final target = widget.focusReplyId ?? '';
+    if (target.isEmpty || _didFocusReply) return;
+    _focusRetries = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tryFocusReply());
+  }
+
+  void _tryFocusReply() {
+    if (!mounted || _didFocusReply) return;
+    final target = widget.focusReplyId ?? '';
+    if (target.isEmpty || !_replies.any((r) => r.id == target)) return;
+    final anchorContext = _targetReplyKey.currentContext;
+    final anchor = anchorContext?.findRenderObject();
+    if (anchorContext == null || anchor == null || !anchor.attached) {
+      if (_focusRetries < 20) {
+        _focusRetries++;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _tryFocusReply());
+        WidgetsBinding.instance.scheduleFrame();
+      }
+      return;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(anchor);
+    final scrollable = Scrollable.maybeOf(anchorContext);
+    if (viewport == null || scrollable == null) return;
+    final position = scrollable.position;
+    if (!position.hasPixels || !position.hasViewportDimension) return;
+    _didFocusReply = true;
+    // 顶栏浮在滚动内容上方：把目标回复对齐到顶栏下沿，再留 4dp。
+    final topChrome = context.appBarInset + 4;
+    final reveal = viewport.getOffsetToReveal(anchor, 0.0).offset;
+    final offset = (reveal - topChrome)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    final reduceMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    unawaited(
+      position.animateTo(
+        offset,
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   Future<void> _replyTo(Comment target) async {
@@ -212,6 +341,38 @@ class _RepliesPageState extends State<RepliesPage> {
               if (!matcher.shouldBlockComment(r)) r,
           ]
         : _replies;
+    final focusReplyId = widget.focusReplyId ?? '';
+    Widget buildReplyTile(int index) {
+      final reply = visibleReplies[index];
+      final isTarget =
+          focusReplyId.isNotEmpty && reply.id == focusReplyId;
+      return CommentTile(
+        key: isTarget
+            ? _targetReplyKey
+            : ValueKey(reply.id.isEmpty ? 'r$index' : reply.id),
+        comment: reply,
+        authorId: widget.authorId,
+        nested: true,
+        style: commentStyle,
+        spacing: commentSpacing,
+        onUser: (user) => openUser(context, user),
+        onLink: (url) => handleLink(context, url),
+        onOpenImage: (pics, index) =>
+            openImages(context, pics: pics, index: index),
+        onLongPressImage: (pics, index) =>
+            showImageActions(context, pics: pics, index: index),
+        onLongPress: () => showCommentActions(
+          context,
+          reply,
+          onReply: () => _replyTo(reply),
+          isOwn: ownUid.isNotEmpty && ownUid == reply.user?.id,
+          onDelete: () => _deleteReply(reply),
+        ),
+        onReply: () => _replyTo(reply),
+        onLike: () => _likeComment(reply),
+      );
+    }
+
     return HoboPage(
       title: '共 $total 条回复',
       leading: const HoboBackButton(),
@@ -221,8 +382,10 @@ class _RepliesPageState extends State<RepliesPage> {
             padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 0),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                // 被回复的那一层评论放在最上面。
-                CommentTile(
+                // 被回复的那一层评论放在最上面；从通知直接进楼中楼时，
+                // 楼层正文还没拉回来（或没找到）就先不摆空块。
+                if (!widget.resolveRoot || _rootReady)
+                  CommentTile(
                   comment: _root,
                   authorId: widget.authorId,
                   // 整页下面就是全部回复，原评论里再摆一遍预览会重复。
@@ -259,7 +422,27 @@ class _RepliesPageState extends State<RepliesPage> {
                         ),
                       ),
                       const Spacer(),
-                      if (_loadingMore) const ActivityIndicator(size: 14),
+                      if (_loadingMore) ...[
+                        const ActivityIndicator(size: 14),
+                        const SizedBox(width: 12),
+                      ],
+                      PressSurface(
+                        fill: const Color(0x00000000),
+                        shape: AppShape.all(context.corner(AppCorner.sm)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        onPressed: () =>
+                            openStatusById(context, widget.statusId, widget.mid),
+                        child: Text(
+                          '查看原微博',
+                          style: AppTextStyle.footnote.of(context).copyWith(
+                            fontSize: 13,
+                            color: context.colorScheme.primary,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -287,37 +470,27 @@ class _RepliesPageState extends State<RepliesPage> {
                 ),
               ),
             )
-          else
+          else if (focusReplyId.isEmpty)
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverList.builder(
                 itemCount: visibleReplies.length,
-                itemBuilder: (context, index) {
-                  final reply = visibleReplies[index];
-                  return CommentTile(
-                    key: ValueKey(reply.id.isEmpty ? 'r$index' : reply.id),
-                    comment: reply,
-                    authorId: widget.authorId,
-                    nested: true,
-                    style: commentStyle,
-                    spacing: commentSpacing,
-                    onUser: (user) => openUser(context, user),
-                    onLink: (url) => handleLink(context, url),
-                    onOpenImage: (pics, index) =>
-                        openImages(context, pics: pics, index: index),
-                    onLongPressImage: (pics, index) =>
-                        showImageActions(context, pics: pics, index: index),
-                    onLongPress: () => showCommentActions(
-                      context,
-                      reply,
-                      onReply: () => _replyTo(reply),
-                      isOwn: ownUid.isNotEmpty && ownUid == reply.user?.id,
-                      onDelete: () => _deleteReply(reply),
-                    ),
-                    onReply: () => _replyTo(reply),
-                    onLike: () => _likeComment(reply),
-                  );
-                },
+                itemBuilder: (context, index) => buildReplyTile(index),
+              ),
+            )
+          else
+            // 带目标回复进来时整列一次性构建：SliverList 懒构建会让屏幕外的
+            // 目标回复块根本没挂载，拿不到锚点也就滚不过去。
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < visibleReplies.length; i++)
+                      buildReplyTile(i),
+                  ],
+                ),
               ),
             ),
           if (_replies.isNotEmpty && !_atEnd)

@@ -118,6 +118,44 @@ List<T> orderFeedTabs<T>(
   return [for (final entry in indexed) entry.$3];
 }
 
+/// 顶栏栏目展示方式：横向平铺 / 折叠为下拉。
+enum FeedTabLayout {
+  flat('flat', '平铺', '在顶栏横向平铺展示全部已选栏目'),
+  folded('folded', '折叠', '顶栏「微博」处显示当前栏目，点按弹出下拉框切换');
+
+  const FeedTabLayout(this.key, this.label, this.summary);
+
+  final String key;
+  final String label;
+  final String summary;
+
+  static FeedTabLayout fromKey(String? key) {
+    for (final value in values) {
+      if (value.key == key) return value;
+    }
+    return flat;
+  }
+}
+
+/// 微博展示风格：圆角卡片 / 无卡片扁平。
+enum StatusDisplayStyle {
+  card('card', '卡片', '每条微博一张独立圆角卡片'),
+  flat('flat', '扁平', '无卡片边界，微博直接铺在页面底色上，正文左右边距更紧凑');
+
+  const StatusDisplayStyle(this.key, this.label, this.summary);
+
+  final String key;
+  final String label;
+  final String summary;
+
+  static StatusDisplayStyle fromKey(String? key) {
+    for (final value in values) {
+      if (value.key == key) return value;
+    }
+    return card;
+  }
+}
+
 /// 评论区排版，与 TiebaFrosted 的「评论区样式」同一个思路。
 ///
 /// [card] 每条评论一张圆角卡片，楼中楼预览、点赞与回复都收在卡片里；
@@ -398,6 +436,12 @@ class Settings extends ChangeNotifier {
 
   /// 首页栏目自定义顺序（`feed_tabs_order`）。null 表示默认顺序。
   List<String>? _feedTabOrder;
+
+  /// 顶栏栏目展示方式（`feed_tab_layout`）：平铺 / 折叠。
+  FeedTabLayout _feedTabLayout = FeedTabLayout.flat;
+
+  /// 微博展示风格（`status_display_style`）：卡片 / 扁平。
+  StatusDisplayStyle _statusDisplayStyle = StatusDisplayStyle.card;
   String _localFollowUid = '';
   bool _localMode = false;
   bool _nearbyCustom = false;
@@ -617,6 +661,12 @@ class Settings extends ChangeNotifier {
     if (storedTabOrder != null && storedTabOrder.isNotEmpty) {
       _feedTabOrder = storedTabOrder;
     }
+    _feedTabLayout = FeedTabLayout.fromKey(
+      _readStringOrNull('feed_tab_layout'),
+    );
+    _statusDisplayStyle = StatusDisplayStyle.fromKey(
+      _readStringOrNull('status_display_style'),
+    );
     _localFollowUid = _readString('local_follow_uid', '');
     _localMode = _readBool('local_mode', false);
     _nearbyCustom = _readBool('nearby_custom', false);
@@ -839,6 +889,14 @@ class Settings extends ChangeNotifier {
   /// 首页栏目自定义排序；null 表示使用默认顺序。
   List<String>? get feedTabOrder =>
       _feedTabOrder == null ? null : List.unmodifiable(_feedTabOrder!);
+
+  /// 顶栏栏目展示方式：平铺 / 折叠。
+  FeedTabLayout get feedTabLayout => _feedTabLayout;
+  bool get foldedFeedTabs => _feedTabLayout == FeedTabLayout.folded;
+
+  /// 微博展示风格：卡片 / 扁平。
+  StatusDisplayStyle get statusDisplayStyle => _statusDisplayStyle;
+  bool get flatStatusStyle => _statusDisplayStyle == StatusDisplayStyle.flat;
   String get localFollowUid => _localFollowUid;
   bool get localMode => _localMode;
   bool get nearbyCustom => _nearbyCustom;
@@ -1031,6 +1089,20 @@ class Settings extends ChangeNotifier {
     } else {
       _prefs.setStringList('feed_tabs_order', _feedTabOrder!);
     }
+    notifyListeners();
+  }
+
+  void applyFeedTabLayout(FeedTabLayout value) {
+    if (_feedTabLayout == value) return;
+    _feedTabLayout = value;
+    _prefs.setString('feed_tab_layout', value.key);
+    notifyListeners();
+  }
+
+  void applyStatusDisplayStyle(StatusDisplayStyle value) {
+    if (_statusDisplayStyle == value) return;
+    _statusDisplayStyle = value;
+    _prefs.setString('status_display_style', value.key);
     notifyListeners();
   }
 

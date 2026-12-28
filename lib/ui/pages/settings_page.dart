@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -16,6 +17,7 @@ import '../../data/font_scale.dart';
 import '../../data/image_disk_cache.dart';
 import '../../data/models.dart';
 import '../../data/notice_center.dart';
+import '../../data/notifications.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
@@ -43,6 +45,34 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   bool _checkingUpdate = false;
+
+  Future<void> _handleSystemNotificationPermission() async {
+    final granted = await SystemNotifications.requestPermission();
+    if (!granted && mounted) {
+      // 用户之前勾选过「不再询问」时只能去系统设置开启。
+      await SystemNotifications.openSettings();
+    }
+    if (mounted) unawaited(SystemNotifications.refresh());
+  }
+
+  Future<void> _sendTestNotification() async {
+    final granted = await SystemNotifications.requestPermission();
+    if (!granted) {
+      if (mounted) {
+        showHoboToast(context, '请先开启系统通知权限');
+        await SystemNotifications.openSettings();
+      }
+      return;
+    }
+    final sent = await SystemNotifications.show(
+      title: 'Hobo 测试通知',
+      body: '系统通知栏消息已正常送达',
+      payload: 'test',
+    );
+    if (mounted) {
+      showHoboToast(context, sent ? '已发送测试通知' : '通知发送失败，请检查系统设置');
+    }
+  }
 
   Future<void> _editTranslateConfig(Settings settings) async {
     final endpointCtrl = TextEditingController(text: settings.translateEndpoint);
@@ -375,6 +405,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 onPressed: () => _pickFeedTabs(settings),
               ),
               HoboRow(
+                title: '栏目展示方式',
+                subtitle: settings.feedTabLayout.label,
+                leading: const GlyphIcon(Glyphs.sort, size: 20),
+                showChevron: true,
+                onPressed: () => _pickFeedTabLayout(settings),
+              ),
+              HoboRow(
+                title: '微博展示风格',
+                subtitle: settings.statusDisplayStyle.label,
+                leading: const GlyphIcon(HoboGlyphs.grid, size: 20),
+                showChevron: true,
+                onPressed: () => _pickStatusDisplayStyle(settings),
+              ),
+              HoboRow(
                 title: '本地关注取数账号',
                 subtitle: settings.localFollowUid.isEmpty
                     ? '跟随当前账号'
@@ -578,6 +622,29 @@ class _SettingsPageState extends State<SettingsPage> {
                     showChevron: true,
                     onPressed: () => openNoticeCenter(context),
                   ),
+                  if (hoboRuntimeIsAndroid) ...[
+                    ValueListenableBuilder<bool>(
+                      valueListenable: SystemNotifications.enabled,
+                      builder: (context, enabled, _) => HoboRow(
+                        title: '系统通知权限',
+                        subtitle: enabled
+                            ? '已开启 · 可在系统设置中管理通知渠道'
+                            : '未开启 · 点按后允许在通知栏显示新互动',
+                        leading: const GlyphIcon(HoboGlyphs.volumeOn, size: 20),
+                        showChevron: true,
+                        onPressed: enabled
+                            ? () => SystemNotifications.openSettings()
+                            : () => _handleSystemNotificationPermission(),
+                      ),
+                    ),
+                    HoboRow(
+                      title: '发送测试通知',
+                      subtitle: '验证通知栏消息与通知权限是否正常',
+                      leading: const GlyphIcon(HoboGlyphs.check, size: 20),
+                      showChevron: true,
+                      onPressed: () => _sendTestNotification(),
+                    ),
+                  ],
                   HoboRow(
                     title: '评论通知',
                     subtitle: '别人评论你的微博时提醒',
@@ -1183,6 +1250,40 @@ class _SettingsPageState extends State<SettingsPage> {
       settings.applyFeedTab(fallback);
       settings.applyFeedTabKey(fallback.key);
     }
+  }
+
+  Future<void> _pickFeedTabLayout(Settings settings) async {
+    final picked = await showHoboChoices<FeedTabLayout>(
+      context,
+      title: '栏目展示方式',
+      choices: [
+        for (final layout in FeedTabLayout.values)
+          HoboChoice(
+            value: layout,
+            label: layout.label,
+            subtitle: layout.summary,
+            selected: layout == settings.feedTabLayout,
+          ),
+      ],
+    );
+    if (picked != null && mounted) settings.applyFeedTabLayout(picked);
+  }
+
+  Future<void> _pickStatusDisplayStyle(Settings settings) async {
+    final picked = await showHoboChoices<StatusDisplayStyle>(
+      context,
+      title: '微博展示风格',
+      choices: [
+        for (final style in StatusDisplayStyle.values)
+          HoboChoice(
+            value: style,
+            label: style.label,
+            subtitle: style.summary,
+            selected: style == settings.statusDisplayStyle,
+          ),
+      ],
+    );
+    if (picked != null && mounted) settings.applyStatusDisplayStyle(picked);
   }
 
   Future<void> _pickLocalFollowAccount(Repo repo, Settings settings) async {

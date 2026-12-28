@@ -1077,6 +1077,27 @@ class Store {
     _write('notices.json', root, flush: flush);
   }
 
+  // ---- 未读角标：@我 已读 id 与上次刷新时间，按账号存 ----
+
+  Map<String, dynamic> badgeState(String uid) {
+    if (uid.isEmpty) return <String, dynamic>{};
+    final entry = _readObject('badges.json')[uid];
+    if (entry is! Map) return <String, dynamic>{};
+    return {for (final e in entry.entries) e.key.toString(): e.value};
+  }
+
+  void saveBadgeState(
+    String uid, {
+    required List<String> seen,
+    int? checkedAt,
+    bool flush = false,
+  }) {
+    if (uid.isEmpty) return;
+    final root = _readObject('badges.json');
+    root[uid] = {'seen': seen, 'at': ?checkedAt};
+    _write('badges.json', root, flush: flush);
+  }
+
   // ---- 信息流续看快照：按账号 + 栏目存一份列表与位置 ----
 
   static const _feedSnapshotsFile = 'feed_snapshots.json';

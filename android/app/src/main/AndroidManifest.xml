@@ -7,6 +7,9 @@
         android:maxSdkVersion="28"/>
     <!-- 应用内更新下载完 APK 后调起系统安装器（Android 8+ 由用户在系统设置按应用授权）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- 系统通知栏消息（Android 13+ 运行时申请；声明后系统设置才会出现通知开关）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- 平板 / 折叠屏 / 分屏：屏幕怎么变都别重建 Activity，交给 Flutter 按新 MediaQuery 重排。
          大屏声明同时是 Google Play 的要求。 -->
     <supports-screens
@@ -17,7 +20,7 @@
         android:anyDensity="true"/>
     <application
         android:label="Hobo"
-        android:name="${applicationName}"
+        android:name=".HoboApplication"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="true"

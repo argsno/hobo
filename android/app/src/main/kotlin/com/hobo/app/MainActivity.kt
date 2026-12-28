@@ -23,6 +23,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
@@ -86,6 +87,33 @@ class MainActivity : FlutterActivity() {
         "circle" to ".IconCircle",
     )
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestHighRefreshRate()
+    }
+
+    /**
+     * ColorOS / HyperOS 等机型的「智能刷新率」模式下，未显式声明帧率的应用常被
+     * 系统限制在 90Hz。这里向窗口声明硬件支持的最高刷新率（120Hz 屏即 120f），
+     * 同时指定对应的显示模式，让系统按 120Hz 驱动 Flutter 的 vsync；
+     * 只取设备实际支持的最高值，60/90Hz 屏不会被强行拉高。
+     */
+    private fun requestHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val bestMode = display.supportedModes.maxByOrNull { it.refreshRate } ?: return
+        val attrs = window.attributes
+        var changed = false
+        if (attrs.preferredRefreshRate != bestMode.refreshRate) {
+            attrs.preferredRefreshRate = bestMode.refreshRate
+            changed = true
+        }
+        if (attrs.preferredDisplayModeId != bestMode.modeId) {
+            attrs.preferredDisplayModeId = bestMode.modeId
+            changed = true
+        }
+        if (changed) window.attributes = attrs
+    }
+
     private var pendingSave: (() -> Unit)? = null
     private var pendingSaveFailure: ((String) -> Unit)? = null
 
@@ -101,6 +129,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        NotificationsBridge.register(flutterEngine, this, intent)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 try {
@@ -497,6 +526,7 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        NotificationsBridge.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != storageRequestCode) return
         val granted = grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -984,6 +1014,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        NotificationsBridge.onNewIntent(intent)
         val action = extractLaunchAction(intent) ?: return
         val channel = launchChannel
         if (channel != null) {
@@ -1107,12 +1138,24 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 前台期间 Dart 侧通知中心会实时提醒，后台补拉任务据此跳过。
+        NotificationsBridge.setForeground(this, true)
+    }
+
+    override fun onPause() {
+        NotificationsBridge.setForeground(this, false)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         val listener = exclusionLayoutListener
         if (listener != null) {
             window?.decorView?.removeOnLayoutChangeListener(listener)
             exclusionLayoutListener = null
         }
+        NotificationsBridge.detach()
         super.onDestroy()
     }
 }
