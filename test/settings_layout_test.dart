@@ -1,8 +1,23 @@
 /// 「平板模式」与「评论区行距与留白」两个设置的落盘与读回。
 library;
 
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hobo/data/follow_tags.dart';
+import 'package:hobo/data/repo.dart';
 import 'package:hobo/data/settings.dart';
+import 'package:hobo/data/store.dart';
+import 'package:hobo/ui/localizations.dart';
+import 'package:hobo/ui/pages/settings_comment_page.dart';
+import 'package:hobo/ui/pages/settings_layout_page.dart';
+import 'package:hobo/ui/pages/settings_page.dart';
+import 'package:hobo/ui/settings_index.dart';
+import 'package:hobo/ui/theme.dart';
+import 'package:hobo/ui/widgets/common.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -46,5 +61,108 @@ void main() {
     settings.applyCommentSpacing(1);
     expect(settings.commentSpacing, 1);
     expect(Settings(prefs).commentSpacing, 1);
+  });
+
+  test('设置搜索索引覆盖中文与拼音首字母直达', () {
+    expect(
+      searchSettingsIndex('ch').map((e) => e.title),
+      contains('AMOLED 纯黑深色'),
+    );
+    expect(
+      searchSettingsIndex('pbms').map((e) => e.title),
+      contains('平板模式'),
+    );
+    expect(
+      searchSettingsIndex('hj').map((e) => e.title),
+      contains('评论行距与留白'),
+    );
+    expect(
+      searchSettingsIndex('wt').map((e) => e.title),
+      contains('省流 / 无图模式'),
+    );
+    expect(
+      searchSettingsIndex('bf').map((e) => e.title),
+      contains('本地备份与恢复'),
+    );
+    expect(
+      searchSettingsIndex('gx').map((e) => e.title),
+      contains('应用更新'),
+    );
+    expect(searchSettingsIndex('   '), isEmpty);
+  });
+
+  testWidgets('一级设置页瘦身为账号卡 + 4 组 13 行，且支持搜索直达二级页', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final tmp = Directory.systemTemp.createTempSync('hobo_settings_index_test_');
+    final settings = Settings(prefs);
+    final store = (await tester.runAsync(() => Store.open(tmp)))!;
+    final tags = FollowTags(store);
+    final repo = Repo(store: store, settings: settings, followTags: tags);
+    addTearDown(() {
+      repo.dispose();
+      if (tmp.existsSync()) {
+        try {
+          tmp.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Windows 临时文件异步句柄未完全释放时忽略。
+        }
+      }
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: settings),
+          Provider.value(value: store),
+          ChangeNotifierProvider.value(value: tags),
+          ChangeNotifierProvider.value(value: repo),
+        ],
+        child: PrismApp(
+          theme: hoboTheme(brightness: Brightness.dark, accentArgb: 0),
+          localizationsDelegates: HoboUiLocalizations.delegates,
+          supportedLocales: const [Locale('zh', 'CN')],
+          locale: const Locale('zh', 'CN'),
+          builder: (context, inner) => ViewScope(
+            size: MediaQuery.sizeOf(context),
+            isMobile: true,
+            child: inner ?? const SizedBox.shrink(),
+          ),
+          home: const SettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 一级页不再内嵌评论区预览大卡片或重复子开关。
+    expect(find.byType(CommentStylePreview), findsNothing);
+    expect(find.text('AMOLED 纯黑深色'), findsNothing);
+    expect(find.text('深色模式'), findsNothing);
+    expect(find.text('通知中心'), findsNothing);
+
+    // 点击搜索按钮，输入拼音首字母「pbms」直达布局与导航页。
+    await tester.tap(find.byKey(const ValueKey('settings-search-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), 'pbms');
+    await tester.pumpAndSettle();
+    expect(find.text('平板模式'), findsOneWidget);
+
+    final hitRow = tester.widget<HoboRow>(
+      find.ancestor(
+        of: find.text('平板模式'),
+        matching: find.byType(HoboRow),
+      ).first,
+    );
+    hitRow.onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsLayoutPage), findsOneWidget);
+    expect(find.text('平板模式'), findsOneWidget);
+    expect(find.text('底栏样式'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('退出前二次确认'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('退出前二次确认'), findsOneWidget);
   });
 }

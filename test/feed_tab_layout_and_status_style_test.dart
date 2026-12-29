@@ -110,14 +110,23 @@ void main() {
     expect(reloaded.feedTabLayout, FeedTabLayout.flat);
   });
 
-  testWidgets('设置-浏览里两个新设置项可切换', (tester) async {
+  testWidgets('设置-浏览与显示里两个新设置项可切换', (tester) async {
     await tester.pumpWidget(
       _host(settings, store, tags, repo, const SettingsPage()),
     );
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('微博页栏目'), 240);
+    await tester.scrollUntilVisible(find.text('浏览与显示'), 240);
     await tester.pumpAndSettle();
+    final browseRow = tester.widget<HoboRow>(
+      find.ancestor(
+        of: find.text('浏览与显示'),
+        matching: find.byType(HoboRow),
+      ).first,
+    );
+    browseRow.onPressed!();
+    await tester.pumpAndSettle();
+
     expect(find.text('微博页栏目'), findsOneWidget);
     expect(find.text('栏目展示方式'), findsOneWidget);
     expect(find.text('微博展示风格'), findsOneWidget);

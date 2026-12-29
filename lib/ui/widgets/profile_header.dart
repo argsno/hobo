@@ -9,6 +9,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../../data/custom_images.dart';
 import '../../data/models.dart';
 import 'author_remark.dart';
+import 'image_origin.dart';
 import 'remote_image.dart';
 import 'sex_badge.dart';
 
@@ -140,6 +141,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.onBack,
     required this.actions,
     this.onAvatarTap,
+    this.avatarAnchorTag = '',
     this.customCoverPath = '',
     this.onCoverTap,
   });
@@ -154,6 +156,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
   final VoidCallback onBack;
   final List<ProfileHeaderAction> actions;
   final VoidCallback? onAvatarTap;
+  final String avatarAnchorTag;
 
   /// 本机自定义的个人页头图路径；空串表示用微博资料里的默认封面。
   final String customCoverPath;
@@ -211,6 +214,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       onBack: onBack,
       actions: actions,
       onAvatarTap: onAvatarTap,
+      avatarAnchorTag: avatarAnchorTag,
       customCoverPath: customCoverPath,
       onCoverTap: onCoverTap,
     );
@@ -223,6 +227,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       old.user != user ||
       old.showBack != showBack ||
       old.onAvatarTap != onAvatarTap ||
+      old.avatarAnchorTag != avatarAnchorTag ||
       old.customCoverPath != customCoverPath ||
       old.onCoverTap != onCoverTap ||
       !_sameActions(old.actions, actions);
@@ -252,6 +257,7 @@ class _ProfileHeaderView extends StatelessWidget {
     required this.onBack,
     required this.actions,
     required this.onAvatarTap,
+    required this.avatarAnchorTag,
     required this.customCoverPath,
     required this.onCoverTap,
   });
@@ -266,6 +272,7 @@ class _ProfileHeaderView extends StatelessWidget {
   final VoidCallback onBack;
   final List<ProfileHeaderAction> actions;
   final VoidCallback? onAvatarTap;
+  final String avatarAnchorTag;
   final String customCoverPath;
   final VoidCallback? onCoverTap;
 
@@ -389,7 +396,18 @@ class _ProfileHeaderView extends StatelessWidget {
                 child: SizedBox(
                   width: outer,
                   height: outer,
-                  child: _RingedAvatar(url: user.avatar),
+                  child: avatarAnchorTag.isNotEmpty
+                      ? ImageOriginAnchor(
+                          tag: avatarAnchorTag,
+                          cornerRadius: outer / 2,
+                          fit: BoxFit.cover,
+                          child: ImagePressFeedback(
+                            cornerRadius: outer / 2,
+                            enabled: onAvatarTap != null,
+                            child: _RingedAvatar(url: user.avatar),
+                          ),
+                        )
+                      : _RingedAvatar(url: user.avatar),
                 ),
               ),
             ),

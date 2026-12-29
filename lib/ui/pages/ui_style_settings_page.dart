@@ -3,13 +3,18 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/app_icon.dart';
+import '../../data/custom_images.dart';
 import '../../data/settings.dart';
+import '../../platform_support.dart';
 import '../routes.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import 'onboarding_page.dart';
 
-/// MD Glass 界面风格预览与切换子页（由设置 → 外观组首进入）。
+/// 主题与外观：双风格预览与切换、深浅色 / 强调色 / 调色盘 / 配色 / 纯黑 / 对比度、
+/// Prism 液态玻璃档位与顶栏玻璃开关、应用图标、圆角与动效、M3 毛玻璃透明。
 class UiStyleSettingsPage extends StatefulWidget {
   const UiStyleSettingsPage({super.key});
 
@@ -39,6 +44,109 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
     ColorStyle.fidelity => '忠实还原种子原色（微博橙等品牌色）',
   };
 
+  String _accentLabel(int argb) {
+    if (argb == 0) {
+      return hoboSupportsSystemWallpaperMonet ? '跟随壁纸（Monet）' : '默认强调色';
+    }
+    if (argb == accentHueCycle) return 'Jeb_ · 色相缓慢循环';
+    for (final preset in accentPresets) {
+      if (preset.argb != 0 &&
+          preset.argb != accentHueCycle &&
+          (preset.argb | 0xFF000000) == argb) {
+        return preset.label;
+      }
+    }
+    final hex = (argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0');
+    return '自定义 #${hex.toUpperCase()}';
+  }
+
+  String _accentSummary(Settings settings) {
+    final label = _accentLabel(settings.accentColor);
+    if (settings.backgroundMonet &&
+        settings.backgroundSeed != 0 &&
+        storedImageExists(settings.backgroundImagePath)) {
+      return '$label · 当前由背景图 Monet 覆盖';
+    }
+    return label;
+  }
+
+  String _liquidGlassLabel(LiquidGlassLevel level) => switch (level) {
+    LiquidGlassLevel.off => '关闭',
+    LiquidGlassLevel.standard => '标准',
+    LiquidGlassLevel.ultra => '超高',
+  };
+
+  Future<void> _pickDarkMode(Settings settings) async {
+    await showHoboActionSheet(
+      context,
+      title: '深色模式',
+      actions: [
+        ('跟随系统', () => settings.applyDarkMode(0)),
+        ('浅色', () => settings.applyDarkMode(1)),
+        ('深色', () => settings.applyDarkMode(2)),
+      ],
+    );
+  }
+
+  Future<void> _pickAccent(Settings settings) async {
+    final picked = await showFloatingDialog<int>(
+      context: context,
+      child: _AccentDialog(current: settings.accentColor),
+    );
+    if (picked != null) settings.applyAccentColor(picked);
+  }
+
+  Future<void> _pickLiquidGlass(Settings settings) async {
+    final picked = await showHoboChoices<LiquidGlassLevel>(
+      context,
+      title: '液态玻璃档位',
+      choices: [
+        for (final level in LiquidGlassLevel.values)
+          HoboChoice(
+            value: level,
+            label: switch (level) {
+              LiquidGlassLevel.off => '关闭',
+              LiquidGlassLevel.standard => '标准（推荐）',
+              LiquidGlassLevel.ultra => '超高',
+            },
+            subtitle: switch (level) {
+              LiquidGlassLevel.off => '最低开销，适合低端设备',
+              LiquidGlassLevel.standard => '兼顾液态玻璃质感与流畅帧率',
+              LiquidGlassLevel.ultra => '完整实时折射与层次模糊细节',
+            },
+            selected: level == settings.liquidGlass,
+          ),
+      ],
+    );
+    if (picked != null) settings.applyLiquidGlass(picked);
+  }
+
+  Future<void> _pickIconShape(Settings settings) async {
+    final picked = await showHoboChoices<AppIconShape>(
+      context,
+      title: '应用图标',
+      choices: [
+        for (final shape in AppIconShape.values)
+          HoboChoice(
+            value: shape,
+            label: shape.label,
+            subtitle: shape.hint,
+            leading: HoboAppIcon(size: 30, shape: shape),
+            selected: shape == settings.iconShape,
+          ),
+      ],
+    );
+    if (picked == null) return;
+    settings.applyIconShape(picked);
+    final applied = await AppIcon.apply(picked);
+    if (!mounted) return;
+    if (applied == null) {
+      showHoboToast(context, '已记住选择，但这台设备不支持改桌面图标', level: BannerLevel.warning);
+    } else {
+      showHoboToast(context, '已切换为${applied.label}，回桌面看看');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<Settings>();
@@ -54,7 +162,7 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
           ];
 
     return HoboPage(
-      title: 'MD Glass 界面风格',
+      title: '主题与外观',
       leading: const HoboBackButton(),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
@@ -119,9 +227,36 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
             title: isM3 ? 'M3 配色与视觉' : 'Prism 配色与材质',
             children: [
               HoboRow(
+                title: '深色模式',
+                subtitle: switch (settings.darkMode) {
+                  1 => '浅色',
+                  2 => '深色',
+                  _ => '跟随系统',
+                },
+                leading: const GlyphIcon(SettingsGlyphs.darkMode, size: 20),
+                showChevron: true,
+                onPressed: () => _pickDarkMode(settings),
+              ),
+              HoboRow(
+                title: '强调色',
+                subtitle: _accentSummary(settings),
+                leading: const GlyphIcon(SettingsGlyphs.colorSwatch, size: 20),
+                showChevron: true,
+                onPressed: () => _pickAccent(settings),
+              ),
+              HoboRow(
+                title: '自定义调色盘',
+                subtitle: settings.accentPalette.isEmpty
+                    ? '自己调任意强调色，收藏成常用色板'
+                    : '已收藏 ${settings.accentPalette.length} 色 · 点按即可换回',
+                leading: const GlyphIcon(SettingsGlyphs.colorSwatch, size: 20),
+                showChevron: true,
+                onPressed: () => openSettingsPalette(context),
+              ),
+              HoboRow(
                 title: isM3 ? '配色风格（M3 独立存档）' : '配色风格（Prism 独立存档）',
                 subtitle: _colorStyleLabel(settings.activeColorStyle),
-                leading: const GlyphIcon(HoboGlyphs.palette, size: 20),
+                leading: const GlyphIcon(SettingsGlyphs.colorSwatch, size: 20),
                 showChevron: true,
                 onPressed: () async {
                   final picked = await showHoboChoices<ColorStyle>(
@@ -143,7 +278,7 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
               HoboRow(
                 title: 'AMOLED 纯黑深色',
                 subtitle: '深色模式下启用纯黑背景与分层容器（双风格共享）',
-                leading: const GlyphIcon(HoboGlyphs.moon, size: 20),
+                leading: const GlyphIcon(SettingsGlyphs.darkMode, size: 20),
                 trailing: Switch(
                   value: settings.pureBlack,
                   onChanged: settings.applyPureBlack,
@@ -152,7 +287,7 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
               HoboRow(
                 title: '对比度档位',
                 subtitle: '当前：${settings.contrastLevel.label}（双风格共享）',
-                leading: const GlyphIcon(Glyphs.tune, size: 20),
+                leading: const GlyphIcon(SettingsGlyphs.contrast, size: 20),
                 showChevron: true,
                 onPressed: () async {
                   final picked = await showHoboChoices<M3ContrastLevel>(
@@ -175,44 +310,59 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
                   if (picked != null) settings.applyContrastLevel(picked);
                 },
               ),
-              if (isM3)
+              if (!isM3) ...[
                 HoboRow(
-                  title: 'M3 底栏形态',
-                  subtitle: '当前：${settings.m3DockLayout.label}（Prism 底栏与液态玻璃参数已保留）',
-                  leading: const GlyphIcon(Glyphs.eye, size: 20),
+                  title: '液态玻璃档位',
+                  subtitle:
+                      '当前：${_liquidGlassLabel(settings.liquidGlass)}（顶栏与底栏共用）',
+                  leading: const GlyphIcon(SettingsGlyphs.glass, size: 20),
                   showChevron: true,
-                  onPressed: () async {
-                    final picked = await showHoboChoices<M3DockLayout>(
-                      context,
-                      title: 'M3 底栏形态',
-                      choices: [
-                        for (final layout in M3DockLayout.values)
-                          HoboChoice(
-                            value: layout,
-                            label: layout.label,
-                            subtitle: layout == M3DockLayout.fixed
-                                ? '默认：76dp 通栏贴底色调毛玻璃'
-                                : '64dp 悬浮毛玻璃胶囊（与液态玻璃底栏等宽居中对齐）',
-                            selected: settings.m3DockLayout == layout,
-                          ),
-                      ],
-                    );
-                    if (picked != null) settings.applyM3DockLayout(picked);
-                  },
-                )
-              else
-                HoboRow(
-                  title: '底栏液态玻璃样式',
-                  subtitle: dockGlassSummary(
-                    glassEnabled: settings.glassEnabled,
-                    style: settings.dockGlassStyle,
-                    frost: settings.dockFrostAmount,
-                    refraction: settings.dockRefractionAmount,
-                  ),
-                  leading: const GlyphIcon(Glyphs.eye, size: 20),
-                  showChevron: true,
-                  onPressed: () => openDockGlassSettings(context),
+                  onPressed: () => _pickLiquidGlass(settings),
                 ),
+                HoboRow(
+                  title: '顶栏毛玻璃模糊',
+                  subtitle: '顶栏与玻璃面的实时模糊',
+                  leading: const GlyphIcon(SettingsGlyphs.glass, size: 20),
+                  trailing: Switch(
+                    value: settings.blurEffects,
+                    onChanged: settings.applyBlurEffects,
+                  ),
+                ),
+                HoboRow(
+                  title: '顶栏玻璃描边',
+                  subtitle: '暗色模式下顶栏下沿的一圈亮边；关掉更干净，底栏胶囊不受影响',
+                  leading: const GlyphIcon(SettingsGlyphs.glass, size: 20),
+                  trailing: Switch(
+                    value: settings.topBarGlassEdge,
+                    onChanged: settings.applyTopBarGlassEdge,
+                  ),
+                ),
+              ],
+              if (hoboSupportsAppIconShape)
+                HoboRow(
+                  title: '应用图标',
+                  subtitle: settings.iconShape.label,
+                  leading: HoboAppIcon(size: 22, shape: settings.iconShape),
+                  showChevron: true,
+                  onPressed: () => _pickIconShape(settings),
+                ),
+            ],
+          ),
+          HoboSection(
+            title: '界面形状与动效',
+            children: [
+              _CornerScaleRow(settings: settings),
+              HoboRow(
+                title: '减少界面动效',
+                subtitle:
+                    '页面转场、底栏弹簧、刷新、横幅与液态玻璃过渡改为即时切换；'
+                    '系统「移除动画」开启时同样生效',
+                leading: const GlyphIcon(SettingsGlyphs.motion, size: 20),
+                trailing: Switch(
+                  value: settings.reduceMotion,
+                  onChanged: settings.applyReduceMotion,
+                ),
+              ),
             ],
           ),
           if (isM3)
@@ -220,18 +370,6 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
               title: 'M3 毛玻璃透明',
               children: [_M3GlassControls(settings: settings)],
             ),
-          HoboSection(
-            title: '2.0 指南',
-            children: [
-              HoboRow(
-                title: '重温 2.0 欢迎页与使用指南',
-                subtitle: '重新体验 MD Glass 双风格实时对比与效率小贴士',
-                leading: const GlyphIcon(Glyphs.sparkles, size: 20),
-                showChevron: true,
-                onPressed: () => openV2Onboarding(context),
-              ),
-            ],
-          ),
         ],
       ),
     );
@@ -644,6 +782,185 @@ class _StyleOptionTile extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: AppTextStyle.caption2.of(context).copyWith(color: subFg),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 界面圆角滑杆：0% = 直角，100% = 设计默认，150% = 更圆。
+class _CornerScaleRow extends StatelessWidget {
+  const _CornerScaleRow({required this.settings});
+
+  final Settings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = (settings.cornerScale * 100).round();
+    final caption = AppTextStyle.caption1
+        .of(context)
+        .copyWith(color: context.colorScheme.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GlyphIcon(
+                SettingsGlyphs.corners,
+                size: 20,
+                color: context.colorScheme.primary,
+              ),
+              const SizedBox(width: 14),
+              Text(
+                '界面圆角',
+                style: AppTextStyle.body
+                    .of(context)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              Text(
+                percent == 0 ? '直角' : '$percent%',
+                style: AppTextStyle.subheadline
+                    .of(context)
+                    .copyWith(
+                      color: context.colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Slider(
+            value: settings.cornerScale,
+            min: AppCorners.minScale,
+            max: AppCorners.maxScale,
+            divisions: 30,
+            label: percent == 0 ? '直角' : '$percent%',
+            onChanged: settings.applyCornerScale,
+          ),
+          Row(
+            children: [
+              Text('直角', style: caption),
+              const Spacer(),
+              Text('默认', style: caption),
+              const Spacer(),
+              Text('更圆', style: caption),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '卡片、弹窗、面板、按钮、输入框、标签与固定底栏上沿一起缩放；'
+            '头像、开关、进度这类圆形部件保持原样。',
+            style: caption,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 强调色选择：预设 + 自定义十六进制。
+class _AccentDialog extends StatefulWidget {
+  const _AccentDialog({required this.current});
+
+  final int current;
+
+  @override
+  State<_AccentDialog> createState() => _AccentDialogState();
+}
+
+class _AccentDialogState extends State<_AccentDialog> {
+  late final TextEditingController _hex = TextEditingController(
+    text: widget.current == 0 || widget.current == accentHueCycle
+        ? ''
+        : (widget.current & 0xFFFFFF).toRadixString(16).padLeft(6, '0'),
+  );
+
+  @override
+  void dispose() {
+    _hex.dispose();
+    super.dispose();
+  }
+
+  void _applyCustom() {
+    final clean = _hex.text.trim().replaceFirst('#', '');
+    if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(clean)) {
+      Navigator.of(context).pop(int.parse(clean, radix: 16) | 0xFF000000);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: '强调色',
+      showRim: false,
+      hasFields: true,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        TextButton(onPressed: _applyCustom, child: const Text('应用')),
+      ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final preset in accentPresets)
+                GestureDetector(
+                  onTap: () => Navigator.of(context).pop(preset.argb),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: ShapeDecoration(
+                          color: preset.argb == accentHueCycle
+                              ? const Color(0xFFFF8200)
+                              : preset.argb == 0
+                              ? const Color(0xFF0A84FF)
+                              : Color(preset.argb),
+                          shape: AppShape.full,
+                        ),
+                        child: widget.current == preset.argb
+                            ? const Center(
+                                child: GlyphIcon(
+                                  HoboGlyphs.check,
+                                  size: 18,
+                                  color: Color(0xFFFFFFFF),
+                                ),
+                              )
+                            : null,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        !hoboSupportsSystemWallpaperMonet && preset.argb == 0
+                            ? '默认'
+                            : preset.label,
+                        style: AppTextStyle.caption1
+                            .of(context)
+                            .copyWith(
+                              fontSize: 10,
+                              color: context.colorScheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _hex,
+            decoration: const InputDecoration(hintText: '自定义 #RRGGBB'),
+            onSubmitted: (_) => _applyCustom(),
           ),
         ],
       ),

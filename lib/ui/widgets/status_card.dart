@@ -14,6 +14,7 @@ import '../theme.dart';
 import 'author_remark.dart';
 import 'common.dart';
 import 'glyphs.dart';
+import 'image_origin.dart';
 import 'press_scale.dart';
 import 'remote_image.dart';
 import 'sex_badge.dart';
@@ -22,35 +23,10 @@ import 'weibo_text.dart';
 /// 缩略图与看图页共用的 Hero tag：点开缩略图时做放大动画。
 String hoboPicHeroTag(String url) => 'hobo-pic:$url';
 
-/// 一张图在卡片与看图页里用同一个 tag（优先使用带作用域的唯一 tag，防止同屏重图冲突）。
+/// 一张图在卡片与看图页里用同一个锚点 tag（优先使用带作用域的唯一 tag，防止同屏重图冲突）。
 String picHeroTag(Pic pic) => pic.heroTag.isNotEmpty
     ? pic.heroTag
     : hoboPicHeroTag(pic.thumb.isNotEmpty ? pic.thumb : pic.large);
-
-RectTween _linearPicRectTween(Rect? begin, Rect? end) =>
-    RectTween(begin: begin, end: end);
-
-/// 卡片缩略图 Hero 的穿梭层：默认的穿梭层只画 `Hero.child`（RemoteImage），
-/// 圆角在外层 ClipRRect 上；从信息流点进正文时两处同名 Hero 会配对，
-/// 飞行中的图没有圆角，落地又突然变圆，看着像闪了一下方角。
-/// 这里让穿梭层和两端缩略图用同一档圆角，整个展开/收起过程都是圆的。
-Widget _picFlightShuttle(
-  BuildContext flightContext,
-  Animation<double> animation,
-  HeroFlightDirection flightDirection,
-  BuildContext fromHeroContext,
-  BuildContext toHeroContext,
-) {
-  final hero =
-      (flightDirection == HeroFlightDirection.push
-              ? toHeroContext.widget
-              : fromHeroContext.widget)
-          as Hero;
-  return ClipRRect(
-    borderRadius: BorderRadius.circular(flightContext.corner(AppCorner.md)),
-    child: hero.child,
-  );
-}
 
 /// 正文里「查看图片」这类链接：点了直接进看图页，而不是跳网页或原微博。
 const _viewImageLabels = {'查看图片', '查看大图', '查看原图'};
@@ -176,6 +152,10 @@ class StatusCard extends StatelessWidget {
         (status.visibility != null && !status.visibility!.isPublic) ||
         status.poiName.isNotEmpty ||
         (status.isVote && !detail);
+    final displayMedia = stripDuplicatedRetweetedVideos(
+      status.media,
+      status.retweeted,
+    );
     var flat = false;
     try {
       flat = context.select<Settings, bool>((s) => s.flatStatusStyle);
@@ -194,6 +174,7 @@ class StatusCard extends StatelessWidget {
             onUser: onUser,
             onEditHistory: onEditHistory,
             showTopBadge: showTopBadge,
+            showReads: detail,
           ),
           if (superTopics.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -282,10 +263,10 @@ class StatusCard extends StatelessWidget {
               ),
             ),
           ],
-          if (status.media.isNotEmpty) ...[
+          if (displayMedia.isNotEmpty) ...[
             const SizedBox(height: 10),
             StatusMediaView(
-              media: status.media,
+              media: displayMedia,
               heroScope: status.id.isNotEmpty ? 's:${status.id}' : null,
               onImage: onImage,
               onLongPressImage: onLongPressImage,
@@ -299,10 +280,10 @@ class StatusCard extends StatelessWidget {
             const SizedBox(height: 10),
             _BigPicBlock(
               bigPic: status.bigPic!,
-              onTap: () => onImage?.call(
-                [Pic(thumb: status.bigPic!.url, large: status.bigPic!.url)],
-                0,
-              ),
+              anchorTag: status.id.isNotEmpty
+                  ? 'big:${status.id}:${status.bigPic!.url}'
+                  : null,
+              onTap: (pic) => onImage?.call([pic], 0),
             ),
           ],
           if (status.article != null) ...[
@@ -615,12 +596,14 @@ class _Header extends StatelessWidget {
     this.onUser,
     this.onEditHistory,
     this.showTopBadge = false,
+    this.showReads = false,
   });
 
   final Status status;
   final ValueChanged<User>? onUser;
   final VoidCallback? onEditHistory;
   final bool showTopBadge;
+  final bool showReads;
 
   @override
   Widget build(BuildContext context) {
@@ -723,6 +706,11 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
+        if (showReads && status.reads > 0)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: _ReadsTag(reads: status.reads),
+          ),
         if (showTopBadge && status.isTop)
           const Padding(
             padding: EdgeInsets.only(left: 6),
@@ -734,6 +722,45 @@ class _Header extends StatelessWidget {
             child: _EditedTag(onTap: onEditHistory),
           ),
       ],
+    );
+  }
+}
+
+/// 详情页卡片右上角的阅读量标签。
+class _ReadsTag extends StatelessWidget {
+  const _ReadsTag({required this.reads});
+
+  final int reads;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final countText = formatCount(reads);
+    final fg = scheme.onSurfaceVariant;
+    final bg = scheme.surfaceContainerHighest.withValues(alpha: 0.7);
+    return Semantics(
+      label: '阅读量 $countText',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: ShapeDecoration(color: bg, shape: AppShape.full),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlyphIcon(Glyphs.eye, size: 11, color: fg),
+            const SizedBox(width: 3),
+            Text(
+              '阅读 $countText',
+              maxLines: 1,
+              style: AppTextStyle.caption2.of(context).copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w400,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1198,7 +1225,8 @@ class _SinglePic extends StatelessWidget {
     final url = pic.isGif ? raw : sizedImageUrl(raw, 690);
     // 超长截屏在列表里只露出一小段比例框，限制解码宽度避免单张就打爆内存图片缓存。
     final isTallLong = pic.width > 0 && pic.height > pic.width * 3;
-    Widget image = RemoteImage(
+    final radius = context.corner(AppCorner.md);
+    final image = RemoteImage(
       url: url,
       width: width,
       maxCacheWidth: isTallLong ? 480 : 1080,
@@ -1206,45 +1234,47 @@ class _SinglePic extends StatelessWidget {
       filterQuality: FilterQuality.medium,
       placeholderColor: context.colorScheme.surfaceContainerHighest,
     );
+    Widget tile = ImagePressFeedback(
+      cornerRadius: radius,
+      enabled: onTap != null || onLongPress != null,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: AspectRatio(
+          aspectRatio: aspectRatio,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              image,
+              if (pic.isLive)
+                const Positioned(
+                  right: 8,
+                  top: 8,
+                  child: _LiveBadge(),
+                )
+              else if (pic.isGif)
+                const Positioned(
+                  right: 8,
+                  top: 8,
+                  child: _GifBadge(),
+                ),
+              ?overlay,
+            ],
+          ),
+        ),
+      ),
+    );
     if (hero) {
-      image = Hero(
+      tile = ImageOriginAnchor(
         tag: picHeroTag(pic),
-        createRectTween: _linearPicRectTween,
-        flightShuttleBuilder: _picFlightShuttle,
-        child: image,
+        cornerRadius: radius,
+        fit: BoxFit.cover,
+        child: tile,
       );
     }
     return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: PressScale(
-        scale: hoboMediaPressScale,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
-          child: AspectRatio(
-            aspectRatio: aspectRatio,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                image,
-                if (pic.isLive)
-                  const Positioned(
-                    right: 8,
-                    top: 8,
-                    child: _LiveBadge(),
-                  )
-                else if (pic.isGif)
-                  const Positioned(
-                    right: 8,
-                    top: 8,
-                    child: _GifBadge(),
-                  ),
-                ?overlay,
-              ],
-            ),
-          ),
-        ),
-      ),
+      child: tile,
     );
   }
 }
@@ -1322,7 +1352,8 @@ class _PicTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final url = pic.thumb.isNotEmpty ? pic.thumb : pic.large;
     final isTallLong = pic.width > 0 && pic.height > pic.width * 3;
-    Widget image = RemoteImage(
+    final radius = context.corner(AppCorner.md);
+    final image = RemoteImage(
       url: url,
       width: width,
       height: null,
@@ -1330,63 +1361,65 @@ class _PicTile extends StatelessWidget {
       fit: BoxFit.cover,
       placeholderColor: context.colorScheme.surfaceContainerHighest,
     );
-    if (hero) {
-      image = Hero(
+    Widget tile = ImagePressFeedback(
+      cornerRadius: radius,
+      enabled: onTap != null || onLongPress != null,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              image,
+              if (moreLabel != null && moreLabel!.isNotEmpty) ...[
+                const Positioned.fill(
+                  child: ColoredBox(color: Color(0x99000000)),
+                ),
+                Positioned.fill(
+                  child: Center(
+                    child: Text(
+                      moreLabel!,
+                      style: const TextStyle(
+                        color: Color(0xFFFFFFFF),
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (pic.isLive)
+                const Positioned(
+                  right: 6,
+                  top: 6,
+                  child: _LiveBadge(),
+                )
+              else if (pic.isGif)
+                const Positioned(
+                  right: 6,
+                  top: 6,
+                  child: _GifBadge(),
+                ),
+              ?overlay,
+            ],
+          ),
+        ),
+      ),
+    );
+    if (hero && moreLabel == null) {
+      tile = ImageOriginAnchor(
         tag: picHeroTag(pic),
-        createRectTween: _linearPicRectTween,
-        flightShuttleBuilder: _picFlightShuttle,
-        child: image,
+        cornerRadius: radius,
+        fit: BoxFit.cover,
+        child: tile,
       );
     }
     return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: PressScale(
-        scale: hoboMediaPressScale,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                image,
-                if (moreLabel != null && moreLabel!.isNotEmpty) ...[
-                  const Positioned.fill(
-                    child: ColoredBox(color: Color(0x99000000)),
-                  ),
-                  Positioned.fill(
-                    child: Center(
-                      child: Text(
-                        moreLabel!,
-                        style: const TextStyle(
-                          color: Color(0xFFFFFFFF),
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          height: 1.1,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                if (pic.isLive)
-                  const Positioned(
-                    right: 6,
-                    top: 6,
-                    child: _LiveBadge(),
-                  )
-                else if (pic.isGif)
-                  const Positioned(
-                    right: 6,
-                    top: 6,
-                    child: _GifBadge(),
-                  ),
-                ?overlay,
-              ],
-            ),
-          ),
-        ),
-      ),
+      child: tile,
     );
   }
 }
@@ -2177,7 +2210,7 @@ class _UnifiedPicTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final url = pic.thumb.isNotEmpty ? pic.thumb : pic.large;
     final isTallLong = pic.width > 0 && pic.height > pic.width * 3;
-    Widget image = RemoteImage(
+    final image = RemoteImage(
       url: url,
       width: width,
       height: null,
@@ -2185,33 +2218,35 @@ class _UnifiedPicTile extends StatelessWidget {
       fit: BoxFit.cover,
       placeholderColor: context.colorScheme.surfaceContainerHighest,
     );
+    Widget tile = ImagePressFeedback(
+      cornerRadius: _StatusMediaViewState._innerRadius,
+      enabled: onTap != null || onLongPress != null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          image,
+          if (showBadge && pic.isLive)
+            const Positioned(
+              right: 5,
+              top: 5,
+              child: _LiveBadge(),
+            ),
+          if (overflowLabel != null) _OverflowOverlay(label: overflowLabel!),
+        ],
+      ),
+    );
     if (hero) {
-      image = Hero(
+      tile = ImageOriginAnchor(
         tag: picHeroTag(pic),
-        createRectTween: _linearPicRectTween,
-        flightShuttleBuilder: _picFlightShuttle,
-        child: image,
+        cornerRadius: _StatusMediaViewState._innerRadius,
+        fit: BoxFit.cover,
+        child: tile,
       );
     }
     return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: PressScale(
-        scale: hoboMediaPressScale,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            image,
-            if (showBadge && pic.isLive)
-              const Positioned(
-                right: 5,
-                top: 5,
-                child: _LiveBadge(),
-              ),
-            if (overflowLabel != null) _OverflowOverlay(label: overflowLabel!),
-          ],
-        ),
-      ),
+      child: tile,
     );
   }
 }
@@ -2449,34 +2484,54 @@ class _PlayBadge extends StatelessWidget {
 }
 
 class _BigPicBlock extends StatelessWidget {
-  const _BigPicBlock({required this.bigPic, required this.onTap});
+  const _BigPicBlock({
+    required this.bigPic,
+    required this.onTap,
+    this.anchorTag,
+  });
 
   final BigPicInfo bigPic;
-  final VoidCallback onTap;
+  final ValueChanged<Pic> onTap;
+  final String? anchorTag;
 
   @override
   Widget build(BuildContext context) {
+    final pic = Pic(
+      thumb: bigPic.url,
+      large: bigPic.url,
+      heroTag: anchorTag ?? '',
+    );
+    final radius = context.corner(AppCorner.md);
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width - 64;
-        return GestureDetector(
-          onTap: onTap,
-          child: PressScale(
-            scale: hoboMediaPressScale,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: RemoteImage(
-                  url: sizedImageUrl(bigPic.url, 690),
-                  width: width,
-                  fit: BoxFit.cover,
-                ),
+        Widget tile = ImagePressFeedback(
+          cornerRadius: radius,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: RemoteImage(
+                url: sizedImageUrl(bigPic.url, 690),
+                width: width,
+                fit: BoxFit.cover,
               ),
             ),
           ),
+        );
+        if (anchorTag != null && anchorTag!.isNotEmpty) {
+          tile = ImageOriginAnchor(
+            tag: anchorTag!,
+            cornerRadius: radius,
+            fit: BoxFit.cover,
+            child: tile,
+          );
+        }
+        return GestureDetector(
+          onTap: () => onTap(pic),
+          child: tile,
         );
       },
     );

@@ -14,6 +14,7 @@ import '../routes.dart';
 import '../theme.dart' show joinMeta;
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/image_origin.dart';
 import '../widgets/remote_image.dart';
 
 /// 头条文章原生无广告阅读页：自动跟随深色 / AMOLED 纯黑与分类字号字重。
@@ -183,10 +184,21 @@ class _ArticlePageState extends State<ArticlePage> {
       height: 1.72,
       color: scheme.onSurface,
     );
-    final pics = [
-      for (final b in blocks)
-        if (b is _ImageBlock) Pic(thumb: b.url, large: b.url),
-    ];
+    final articleScope = widget.card.articleId.isNotEmpty
+        ? widget.card.articleId
+        : detail.title;
+    final pics = <Pic>[];
+    for (final b in blocks) {
+      if (b is _ImageBlock) {
+        pics.add(
+          Pic(
+            thumb: b.url,
+            large: b.url,
+            heroTag: 'article:$articleScope:${pics.length}',
+          ),
+        );
+      }
+    }
     var picCursor = 0;
 
     return ListView(
@@ -198,16 +210,32 @@ class _ArticlePageState extends State<ArticlePage> {
       ),
       children: [
         if (detail.cover.isNotEmpty) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: GestureDetector(
-                onTap: () => openImages(
-                  context,
-                  pics: [Pic(thumb: detail.cover, large: detail.cover)],
+          GestureDetector(
+            onTap: () => openImages(
+              context,
+              pics: [
+                Pic(
+                  thumb: detail.cover,
+                  large: detail.cover,
+                  heroTag: 'article:$articleScope:cover',
                 ),
-                child: RemoteImage(url: detail.cover, fit: BoxFit.cover),
+              ],
+            ),
+            child: ImageOriginAnchor(
+              tag: 'article:$articleScope:cover',
+              cornerRadius: context.corner(AppCorner.md),
+              fit: BoxFit.cover,
+              child: ImagePressFeedback(
+                cornerRadius: context.corner(AppCorner.md),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                    context.corner(AppCorner.md),
+                  ),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: RemoteImage(url: detail.cover, fit: BoxFit.cover),
+                  ),
+                ),
               ),
             ),
           ),
@@ -266,15 +294,22 @@ class _ArticlePageState extends State<ArticlePage> {
             _ImageBlock(:final url) => Builder(
               builder: (_) {
                 final idx = picCursor++;
+                final radius = context.corner(AppCorner.sm);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 14),
                   child: GestureDetector(
                     onTap: () => openImages(context, pics: pics, index: idx),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        context.corner(AppCorner.sm),
+                    child: ImageOriginAnchor(
+                      tag: pics[idx].heroTag,
+                      cornerRadius: radius,
+                      fit: BoxFit.fitWidth,
+                      child: ImagePressFeedback(
+                        cornerRadius: radius,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(radius),
+                          child: RemoteImage(url: url, fit: BoxFit.fitWidth),
+                        ),
                       ),
-                      child: RemoteImage(url: url, fit: BoxFit.fitWidth),
                     ),
                   ),
                 );

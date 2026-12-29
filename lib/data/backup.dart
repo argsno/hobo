@@ -97,6 +97,7 @@ String exportBackupJson({
     'keep_top_bar': settings.keepTopBar,
     'font_scale': settings.fontScale,
     'font_weight_delta': settings.fontWeightDelta,
+    'line_height_scale': settings.lineHeightScale,
     'font_tuning': isDefaultFontTuning(settings.fontTuning)
         ? ''
         : encodeFontTuning(settings.fontTuning),
@@ -436,6 +437,8 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   if (fontScale != null) settings.applyFontScale(fontScale);
   final fontWeightDelta = asInt('font_weight_delta');
   if (fontWeightDelta != null) settings.applyFontWeightDelta(fontWeightDelta);
+  final lineHeightScale = asDouble('line_height_scale');
+  if (lineHeightScale != null) settings.applyLineHeightScale(lineHeightScale);
   final fontTuningRaw = asString('font_tuning');
   if (fontTuningRaw != null) {
     if (fontTuningRaw.isEmpty) {

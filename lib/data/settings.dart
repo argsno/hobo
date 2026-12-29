@@ -320,6 +320,28 @@ const int fontScaleDivisions = 9;
 const int fontWeightDeltaMin = -1;
 const int fontWeightDeltaMax = 3;
 
+/// 全局行距倍率范围与步进：80%–140%，每档 5%（共 12 段 / 13 档）。
+const double lineHeightScaleMin = 0.80;
+const double lineHeightScaleMax = 1.40;
+const int lineHeightScaleDivisions = 12;
+
+/// 将行距倍率夹在合法区间内并吸附到 5% 档位，去掉浮点尾差。
+double normalizeLineHeightScale(double value) {
+  if (!value.isFinite) return 1.0;
+  final clamped = value.clamp(lineHeightScaleMin, lineHeightScaleMax).toDouble();
+  return (clamped * 20).round() / 20;
+}
+
+/// 行距档位的易读描述。
+String lineHeightScaleLabel(double scale) {
+  final pct = (normalizeLineHeightScale(scale) * 100).round();
+  if (pct <= 88) return '$pct% · 紧凑';
+  if (pct <= 96) return '$pct% · 偏紧';
+  if (pct <= 104) return '$pct% · 标准';
+  if (pct <= 116) return '$pct% · 宽松';
+  return '$pct% · 舒展';
+}
+
 /// 将字号缩放夹在合法区间内并去掉浮点尾差（如 1.1500000000000001）。
 double normalizeFontScale(double value) {
   final clamped = value.clamp(fontScaleMin, fontScaleMax).toDouble();
@@ -423,6 +445,7 @@ class Settings extends ChangeNotifier {
   int _darkMode = 0;
   double _fontScale = 1;
   int _fontWeightDelta = 0;
+  double _lineHeightScale = 1;
 
   /// 分类排版微调（博主名 / 正文 / 转发 / 评论 / 楼中楼），与 [_fontScale] 相乘生效。
   Map<FontCategory, FontTuning> _fontTuning = defaultFontTuning;
@@ -637,6 +660,9 @@ class Settings extends ChangeNotifier {
     _fontScale = normalizeFontScale(_readDouble('font_scale', 1));
     _fontWeightDelta = normalizeFontWeightDelta(
       _readInt('font_weight_delta', 0),
+    );
+    _lineHeightScale = normalizeLineHeightScale(
+      _readDouble('line_height_scale', 1),
     );
     _fontTuning = decodeFontTuning(_readStringOrNull('font_tuning'));
     _accentColor = _readInt('accent_color', 0);
@@ -882,6 +908,7 @@ class Settings extends ChangeNotifier {
   bool get isDarkMode => _darkMode == 2;
   double get fontScale => _fontScale;
   int get fontWeightDelta => _fontWeightDelta;
+  double get lineHeightScale => _lineHeightScale;
   Map<FontCategory, FontTuning> get fontTuning => Map.unmodifiable(_fontTuning);
   FontTuning tuningOf(FontCategory category) =>
       _fontTuning[category] ?? const FontTuning();
@@ -1800,6 +1827,14 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
+  void applyLineHeightScale(double value) {
+    final normalized = normalizeLineHeightScale(value);
+    if ((normalized - _lineHeightScale).abs() < 0.001) return;
+    _lineHeightScale = normalized;
+    _prefs.setDouble('line_height_scale', normalized);
+    notifyListeners();
+  }
+
   void applyFontTuning(FontCategory category, FontTuning tuning) {
     if (tuningOf(category) == tuning) return;
     _fontTuning = normalizeFontTuning({..._fontTuning, category: tuning});
@@ -1836,15 +1871,18 @@ class Settings extends ChangeNotifier {
   void resetTypography() {
     if ((_fontScale - 1.0).abs() < 0.001 &&
         _fontWeightDelta == 0 &&
+        (_lineHeightScale - 1.0).abs() < 0.001 &&
         isDefaultFontTuning(_fontTuning)) {
       return;
     }
     _fontScale = 1.0;
     _fontWeightDelta = 0;
+    _lineHeightScale = 1.0;
     _fontTuning = defaultFontTuning;
     _prefs
       ..setDouble('font_scale', 1.0)
       ..setInt('font_weight_delta', 0)
+      ..setDouble('line_height_scale', 1.0)
       ..remove('font_tuning');
     notifyListeners();
   }

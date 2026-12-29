@@ -225,6 +225,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
+    expect(find.text('背景与头图'), findsWidgets);
     expect(find.text('自定义背景'), findsWidgets);
     // 真的渲染了背景图预览组件（不是占位文案）。
     expect(find.text('还没有选择背景图'), findsNothing);
@@ -256,5 +257,12 @@ void main() {
     await tester.pump();
     expect(settings.backgroundMonet, isTrue);
     expect(find.text('正在从背景图取色…'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('登录后可为自己的主页更换头图'),
+      160,
+      scrollable: scrollable,
+    );
+    expect(find.text('个人页头图'), findsWidgets);
   });
 }

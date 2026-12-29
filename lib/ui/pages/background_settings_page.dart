@@ -7,11 +7,12 @@ import 'package:provider/provider.dart';
 
 import '../../data/custom_images.dart';
 import '../../data/monet_color.dart';
+import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../theme.dart' show argbToHex;
 import '../widgets/app_background.dart';
 import '../widgets/common.dart';
-import '../widgets/glyphs.dart';
+import '../widgets/custom_cover_actions.dart';
 
 /// 自定义背景图：选图 / 移除、模糊度滑杆、从背景图 Monet 取色开关。
 ///
@@ -68,8 +69,13 @@ class _BackgroundSettingsPageState extends State<BackgroundSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<Settings>();
+    final repo = _maybeRepo(context);
+    final session = repo?.session;
     final scheme = context.colorScheme;
     final hasImage = storedImageExists(settings.backgroundImagePath);
+    final hasCustomCover =
+        session != null &&
+        storedImageExists(settings.profileCoverFor(session.uid));
     final blur = settings.backgroundBlur;
     final seeds = settings.backgroundSeed == 0
         ? null
@@ -79,7 +85,7 @@ class _BackgroundSettingsPageState extends State<BackgroundSettingsPage> {
         .copyWith(color: scheme.onSurfaceVariant);
 
     return HoboPage(
-      title: '自定义背景',
+      title: '背景与头图',
       leading: const HoboBackButton(),
       actions: [
         if (hasImage)
@@ -96,7 +102,7 @@ class _BackgroundSettingsPageState extends State<BackgroundSettingsPage> {
           pageBottomInset(context) + 24,
         ),
         children: [
-          const _SectionTitle('预览'),
+          const _SectionTitle('自定义背景'),
           AspectRatio(
             aspectRatio: 16 / 9,
             child: ClipRSuperellipse(
@@ -114,7 +120,7 @@ class _BackgroundSettingsPageState extends State<BackgroundSettingsPage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             GlyphIcon(
-                              HoboGlyphs.image,
+                              SettingsGlyphs.wallpaper,
                               size: 34,
                               color: scheme.onSurfaceVariant.withValues(
                                 alpha: 0.6,
@@ -217,7 +223,7 @@ class _BackgroundSettingsPageState extends State<BackgroundSettingsPage> {
                   subtitle: !hasImage
                       ? '先选择一张背景图，再开启从图中取色'
                       : '用背景图的主色生成整套界面配色；关闭后回到当前强调色',
-                  leading: const GlyphIcon(HoboGlyphs.palette, size: 20),
+                  leading: const GlyphIcon(SettingsGlyphs.colorSwatch, size: 20),
                   trailing: Switch(
                     key: const ValueKey('background-monet-switch'),
                     value: settings.backgroundMonet,
@@ -259,9 +265,35 @@ class _BackgroundSettingsPageState extends State<BackgroundSettingsPage> {
               style: caption,
             ),
           ),
+          const _SectionTitle('个人页头图'),
+          HoboCard(
+            padding: EdgeInsets.zero,
+            child: HoboRow(
+              title: '个人页头图',
+              subtitle: session == null
+                  ? '登录后可为自己的主页更换头图'
+                  : hasCustomCover
+                  ? '已设置自定义头图 · 仅本机，不同步到微博'
+                  : '从相册选择 · 仅本机，不同步到微博',
+              leading: const GlyphIcon(SettingsGlyphs.wallpaper, size: 20),
+              showChevron: true,
+              onPressed: session == null
+                  ? () => showHoboToast(context, '请先登录再设置个人页头图')
+                  : () => chooseProfileCover(context, session.uid),
+            ),
+          ),
         ],
       ),
     );
+  }
+}
+
+/// 背景页可能被单测单独挂起而没有 `Repo`；缺省按未登录处理。
+Repo? _maybeRepo(BuildContext context) {
+  try {
+    return context.watch<Repo>();
+  } on ProviderNotFoundException {
+    return null;
   }
 }
 

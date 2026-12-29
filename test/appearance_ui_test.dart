@@ -9,8 +9,10 @@ import 'package:hobo/data/settings.dart';
 import 'package:hobo/data/store.dart';
 import 'package:hobo/ui/chrome.dart';
 import 'package:hobo/ui/localizations.dart';
+import 'package:hobo/ui/pages/settings_layout_page.dart';
 import 'package:hobo/ui/pages/settings_page.dart';
 import 'package:hobo/ui/pages/settings_palette_page.dart';
+import 'package:hobo/ui/pages/ui_style_settings_page.dart';
 import 'package:hobo/ui/theme.dart';
 import 'package:hobo/ui/widgets/common.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -46,7 +48,7 @@ void main() {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
-  testWidgets('外观设置页出现新同步项，开关与调色盘入口可用', (tester) async {
+  testWidgets('设置首页展示四组十三入口，主题与外观及布局与导航子页开关可用', (tester) async {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -73,22 +75,44 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final scrollable = find.byType(Scrollable).first;
-    for (final label in ['自定义调色盘', '配色风格', '液态玻璃档位', '顶栏玻璃描边', '底栏样式']) {
+    final listScroll = find.byType(Scrollable).first;
+    for (final label in ['外观与布局', '内容与体验', '通知与数据', '系统与关于']) {
       await tester.scrollUntilVisible(
         find.text(label),
         180,
-        scrollable: scrollable,
+        scrollable: listScroll,
+      );
+      expect(find.text(label), findsOneWidget, reason: '缺少分组「$label」');
+    }
+    await tester.scrollUntilVisible(
+      find.text('主题与外观'),
+      -180,
+      scrollable: listScroll,
+    );
+    await tester.pumpAndSettle();
+
+    // 进入「主题与外观」子页：验证迁入项与去重项，并测试开关与调色盘入口。
+    final themeRow = tester.widget<HoboRow>(
+      find.ancestor(
+        of: find.text('主题与外观'),
+        matching: find.byType(HoboRow),
+      ).first,
+    );
+    themeRow.onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.byType(UiStyleSettingsPage), findsOneWidget);
+
+    final themeScroll = find.byType(Scrollable).last;
+    for (final label in ['自定义调色盘', '液态玻璃档位', '顶栏玻璃描边', '减少界面动效']) {
+      await tester.scrollUntilVisible(
+        find.text(label),
+        180,
+        scrollable: themeScroll,
       );
       expect(find.text(label), findsWidgets, reason: '缺少「$label」');
     }
 
     // 顶栏玻璃描边开关落盘。
-    await tester.scrollUntilVisible(
-      find.text('顶栏玻璃描边'),
-      -120,
-      scrollable: scrollable,
-    );
     final edgeRow = find.ancestor(
       of: find.text('顶栏玻璃描边'),
       matching: find.byType(HoboRow),
@@ -101,12 +125,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.topBarGlassEdge, isTrue);
 
-    // 底栏样式开关切到固定式。
+    // 点整行打开自定义调色盘。
     await tester.scrollUntilVisible(
-      find.text('底栏样式'),
-      120,
-      scrollable: scrollable,
+      find.text('自定义调色盘'),
+      -160,
+      scrollable: themeScroll,
     );
+    final paletteRow = find.ancestor(
+      of: find.text('自定义调色盘'),
+      matching: find.byType(HoboRow),
+    );
+    tester.widget<HoboRow>(paletteRow).onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPalettePage), findsOneWidget);
+    expect(find.text('预览'), findsOneWidget);
+
+    // 返回设置首页，进入「布局与导航」验证底栏样式开关。
+    Navigator.of(tester.element(find.byType(SettingsPalettePage))).pop();
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(UiStyleSettingsPage))).pop();
+    await tester.pumpAndSettle();
+
+    final layoutRow = tester.widget<HoboRow>(
+      find.ancestor(
+        of: find.text('布局与导航'),
+        matching: find.byType(HoboRow),
+      ).first,
+    );
+    layoutRow.onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsLayoutPage), findsOneWidget);
+
     final dockRow = find.ancestor(
       of: find.text('底栏样式'),
       matching: find.byType(HoboRow),
@@ -118,20 +167,5 @@ void main() {
     tester.widget<Switch>(dockSwitch).onChanged!(true);
     await tester.pumpAndSettle();
     expect(settings.dockLayout, DockLayout.fixed);
-
-    // 点整行打开自定义调色盘。
-    await tester.scrollUntilVisible(
-      find.text('自定义调色盘'),
-      -160,
-      scrollable: scrollable,
-    );
-    final paletteRow = find.ancestor(
-      of: find.text('自定义调色盘'),
-      matching: find.byType(HoboRow),
-    );
-    tester.widget<HoboRow>(paletteRow).onPressed!();
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsPalettePage), findsOneWidget);
-    expect(find.text('预览'), findsOneWidget);
   });
 }

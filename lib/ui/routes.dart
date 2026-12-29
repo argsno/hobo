@@ -40,8 +40,15 @@ import 'pages/relations_page.dart';
 import 'pages/replies_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_block_page.dart';
+import 'pages/settings_browse_page.dart';
+import 'pages/settings_comment_page.dart';
+import 'pages/settings_data_page.dart';
+import 'pages/settings_interaction_page.dart';
+import 'pages/settings_layout_page.dart';
+import 'pages/settings_notice_page.dart';
 import 'pages/settings_palette_page.dart';
 import 'pages/settings_page.dart';
+import 'pages/settings_update_page.dart';
 import 'pages/ui_style_settings_page.dart';
 import 'pages/user_search_page.dart';
 import 'pages/super_topic_hub_page.dart';
@@ -324,6 +331,34 @@ void openBackgroundSettings(BuildContext context) {
 
 void openBlockSettings(BuildContext context) {
   pushPage(context, const SettingsBlockPage());
+}
+
+void openSettingsLayout(BuildContext context) {
+  pushPage(context, const SettingsLayoutPage());
+}
+
+void openSettingsBrowse(BuildContext context) {
+  pushPage(context, const SettingsBrowsePage());
+}
+
+void openSettingsComment(BuildContext context) {
+  pushPage(context, const SettingsCommentPage());
+}
+
+void openSettingsInteraction(BuildContext context) {
+  pushPage(context, const SettingsInteractionPage());
+}
+
+void openSettingsNotice(BuildContext context) {
+  pushPage(context, const SettingsNoticePage());
+}
+
+void openSettingsData(BuildContext context) {
+  pushPage(context, const SettingsDataPage());
+}
+
+void openSettingsUpdate(BuildContext context) {
+  pushPage(context, const SettingsUpdatePage());
 }
 
 Future<bool?> openEditProfile(BuildContext context, User user) {

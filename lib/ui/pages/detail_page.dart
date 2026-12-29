@@ -455,11 +455,18 @@ class _DetailPageState extends State<DetailPage> {
     try {
       final status = await repo.detail(widget.statusId, force: true);
       if (!mounted) return;
-      if (status != null) context.read<Store>().addStatusHistory(status);
+      final prevReads = _status?.reads ?? 0;
+      final merged = (status != null && status.reads == 0 && prevReads > 0)
+          ? status.copyWith(reads: prevReads)
+          : status;
+      if (merged != null) context.read<Store>().addStatusHistory(merged);
       setState(() {
-        _status = status;
+        _status = merged;
         _loading = false;
       });
+      if (merged != null && merged.reads == 0) {
+        unawaited(_fillReadsFromDesktop(merged.id));
+      }
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -467,6 +474,20 @@ class _DetailPageState extends State<DetailPage> {
           _loading = false;
         });
       }
+    }
+  }
+
+  /// 移动端 `statuses/show` 部分微博不返回 `reads_count`；静默向桌面端补一次阅读量。
+  Future<void> _fillReadsFromDesktop(String id) async {
+    if (id.isEmpty) return;
+    try {
+      final desktop = await context.read<Repo>().detailDesktop(id);
+      if (!mounted || desktop == null || desktop.reads <= 0) return;
+      final current = _status;
+      if (current == null || current.id != id || current.reads > 0) return;
+      setState(() => _status = current.copyWith(reads: desktop.reads));
+    } on Object {
+      // 补拉失败不影响正文与评论浏览。
     }
   }
 

@@ -185,11 +185,11 @@ void main() {
     final page = tester.widget<PageView>(find.byType(PageView).first);
     expect(page.physics, isA<NeverScrollableScrollPhysics>());
 
-    // 上下拖动：手指 -100，图片按 1.6 的权重走 -160。
+    // 上下拖动：严格 1.0x 跟手，手指走 -100，图片走 -100。
     await tester.dragFrom(const Offset(400, 300), const Offset(0, -100));
     await tester.pumpAndSettle();
     final panned = viewerOf(tester).transformationController!.value;
-    expect(_translationY(panned), closeTo(-160, 1));
+    expect(_translationY(panned), closeTo(-100, 1));
     expect(_scale(panned), closeTo(readable, 0.01));
   });
 
@@ -222,8 +222,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final matrix = viewerOf(tester).transformationController!.value;
-    // 只按权重是 -160，甩一下要明显更远。
-    expect(_translationY(matrix), lessThan(-300));
+    // 1:1 跟手位移约 -100，甩一下后由物理摩擦继续滑出明显一段。
+    expect(_translationY(matrix), lessThan(-180));
     // 但不会越过图片底部：视口 600、图片放大后 4000 高，最远 -3400。
     expect(_translationY(matrix), greaterThan(-3400));
   });

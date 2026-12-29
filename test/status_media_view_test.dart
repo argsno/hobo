@@ -17,6 +17,7 @@ import 'package:hobo/data/settings.dart';
 import 'package:hobo/data/store.dart';
 import 'package:hobo/ui/localizations.dart';
 import 'package:hobo/ui/theme.dart';
+import 'package:hobo/ui/widgets/image_origin.dart';
 import 'package:hobo/ui/widgets/status_card.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -238,11 +239,13 @@ void main() {
     expect(tappedVideos?.length, 2);
     expect(tappedVideoIdx, 1);
 
-    final heroes = tester.widgetList<Hero>(find.byType(Hero)).toList();
-    expect(heroes.length, 3, reason: '三张配图应各自保有唯一 Hero');
-    expect(heroes.map((h) => h.tag).toSet().length, 3);
+    final anchors = tester
+        .widgetList<ImageOriginAnchor>(find.byType(ImageOriginAnchor))
+        .toList();
+    expect(anchors.length, 3, reason: '三张配图应各自保有唯一源锚点');
+    expect(anchors.map((a) => a.tag).toSet().length, 3);
 
-    await tester.tap(find.byType(Hero).last);
+    await tester.tap(find.byType(ImageOriginAnchor).last);
     await tester.pumpAndSettle();
     expect(tappedPics?.length, 3);
     expect(tappedPicIdx, 2);
@@ -266,7 +269,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final videoRect = tester.getRect(find.byKey(const ValueKey('video-tile-1')));
-    final picRect = tester.getRect(find.byType(Hero));
+    final picRect = tester.getRect(find.byType(ImageOriginAnchor));
     expect(videoRect.left, lessThan(picRect.left));
     expect(videoRect.width, greaterThan(picRect.width));
     expect(videoRect.height, closeTo(picRect.height, 0.5));
@@ -350,7 +353,8 @@ void main() {
     expect(find.byKey(const ValueKey('video-tile-1')), findsOneWidget);
   });
 
-  testWidgets('卡片缩略图的 Hero 自带圆角穿梭层，飞进正文不会变成方角', (tester) async {
+  testWidgets('卡片缩略图注册带圆角的 ImageOriginAnchor，避免飞进正文脱卡或方角闪烁', (tester) async {
+    ImageOriginRegistry.debugReset();
     final status = Status(
       id: '4900000000000100',
       mid: '4900000000000100',
@@ -362,26 +366,18 @@ void main() {
     await tester.pumpWidget(wrapHost(StatusCard(status: status, showActions: false)));
     await tester.pumpAndSettle();
 
-    final heroes = tester.widgetList<Hero>(find.byType(Hero)).toList();
-    expect(heroes, isNotEmpty);
-    expect(
-      heroes.every((hero) => hero.flightShuttleBuilder != null),
-      isTrue,
-      reason: '没有穿梭层的 Hero 会直接画未裁角的 RemoteImage',
-    );
-
-    final heroContext = tester.element(find.byType(Hero).first);
-    final shuttle = heroes.first.flightShuttleBuilder!(
-      heroContext,
-      const AlwaysStoppedAnimation<double>(0.5),
-      HeroFlightDirection.push,
-      heroContext,
-      heroContext,
-    );
-    expect(shuttle, isA<ClipRRect>());
-    expect(
-      (shuttle as ClipRRect).borderRadius,
-      BorderRadius.circular(AppCorner.md),
-    );
+    expect(find.byType(Hero), findsNothing);
+    final anchors = tester
+        .widgetList<ImageOriginAnchor>(find.byType(ImageOriginAnchor))
+        .toList();
+    expect(anchors, isNotEmpty);
+    final anchor = anchors.first;
+    expect(anchor.cornerRadius, AppCorner.md);
+    expect(anchor.fit, BoxFit.cover);
+    expect(ImageOriginRegistry.debugHasTag(anchor.tag), isTrue);
+    final snap = ImageOriginRegistry.measure(anchor.tag);
+    expect(snap, isNotNull);
+    expect(snap!.cornerRadius, AppCorner.md);
+    expect(snap.fit, BoxFit.cover);
   });
 }

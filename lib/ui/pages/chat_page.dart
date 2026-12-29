@@ -15,6 +15,7 @@ import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/emoji_panel.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/image_origin.dart';
 import '../widgets/mention_topic_picker.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/weibo_text.dart';
@@ -535,6 +536,7 @@ class _ChatPageState extends State<ChatPage>
                   Pic(
                     thumb: message.thumbUrl,
                     large: message.imageUrl,
+                    heroTag: 'chat:${message.id}',
                   ),
                 ],
                 index: 0,
@@ -729,15 +731,26 @@ class _Bubble extends StatelessWidget {
     final content = message.isImage
         ? GestureDetector(
             onTap: onImageTap,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
-              child: RemoteImage(
-                url: message.thumbUrl.isNotEmpty
-                    ? message.thumbUrl
-                    : message.imageUrl,
-                width: maxWidth,
-                height: maxWidth * 0.75,
-                fit: BoxFit.cover,
+            child: ImageOriginAnchor(
+              tag: 'chat:${message.id}',
+              cornerRadius: context.corner(AppCorner.md),
+              fit: BoxFit.cover,
+              child: ImagePressFeedback(
+                cornerRadius: context.corner(AppCorner.md),
+                enabled: onImageTap != null,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                    context.corner(AppCorner.md),
+                  ),
+                  child: RemoteImage(
+                    url: message.thumbUrl.isNotEmpty
+                        ? message.thumbUrl
+                        : message.imageUrl,
+                    width: maxWidth,
+                    height: maxWidth * 0.75,
+                    fit: BoxFit.cover,
+                  ),
+                ),
               ),
             ),
           )

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'image_origin.dart';
+
 /// 按下即缩小的容器，给卡片、图片、视频这类没有 prism 按压面的整块内容用。
 ///
 /// 只挂 [Listener]，不进手势竞技场：里面的 tap / 长按 / 列表滚动都照常识别，
@@ -116,6 +118,7 @@ class _PressScaleState extends State<PressScale>
 
   void _onDown(PointerDownEvent event) {
     if (!_active || _pointer != null) return;
+    if (ImagePressClaim.isClaimed(event.pointer)) return;
     final scroll = Scrollable.maybeOf(context)?.position;
     _pointer = event.pointer;
     _origin = event.position;

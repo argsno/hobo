@@ -350,11 +350,14 @@ class _VersionCard extends StatelessWidget {
             PicGrid(
               pics: displayPics,
               heroScope: 'edit:$mid:$index',
-              onOpen: (_, picIndex) =>
-                  openImages(context, pics: version.pics, index: picIndex),
-              onLongPress: (_, picIndex) => showImageActions(
+              onOpen: (taggedPics, picIndex) => openImages(
                 context,
-                pics: version.pics,
+                pics: taggedPics.take(version.pics.length).toList(),
+                index: picIndex,
+              ),
+              onLongPress: (taggedPics, picIndex) => showImageActions(
+                context,
+                pics: taggedPics.take(version.pics.length).toList(),
                 index: picIndex,
               ),
               // 已删除的旧图只作展示，不响应点击 / 长按。

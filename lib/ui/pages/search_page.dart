@@ -813,7 +813,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
           padding: EdgeInsets.only(top: 36),
           child: HoboEmpty(
             title: '没有开启热搜榜单',
-            message: '可在 设置 → 内容与栏目 里选择要显示的热搜榜',
+            message: '可在 设置 → 浏览与显示 里选择要显示的热搜榜',
           ),
         ),
       );

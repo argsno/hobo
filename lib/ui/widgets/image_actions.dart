@@ -9,7 +9,6 @@ import 'package:provider/provider.dart';
 import '../../data/media_saver.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
-import '../nav.dart';
 import '../pages/image_viewer_page.dart';
 import 'common.dart';
 
@@ -51,12 +50,14 @@ Future<void> showImageActions(
   );
 }
 
-/// 打开看图页（和头条的 `openImages` 同一个页面，绕过 routes 的反向依赖）。
+/// 打开看图页（与 `openImages` 共用同一个无闪烁锚点路由，避免长按菜单走侧滑转场）。
 void openImageViewer(BuildContext context, List<Pic> pics, int index) {
   if (pics.isEmpty) return;
-  pushPage(
-    context,
-    ImageViewerPage(pics: pics, initialIndex: index.clamp(0, pics.length - 1)),
+  Navigator.of(context).push<void>(
+    ImageViewerRoute(
+      pics: pics,
+      initialIndex: index.clamp(0, pics.length - 1),
+    ),
   );
 }
 

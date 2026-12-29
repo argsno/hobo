@@ -21,7 +21,6 @@ import '../widgets/image_actions.dart';
 import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/status_card.dart';
-import '../widgets/update_dialog.dart';
 
 /// 收藏夹：登录态下读微博收藏夹（网页版 / 官方客户端收藏过的都在），
 /// 纯本地模式退回本机那份星标。
@@ -1122,6 +1121,44 @@ class _AccountsPageState extends State<AccountsPage> {
               ),
             ],
           ),
+          if (repo.session != null) ...[
+            const SizedBox(height: 16),
+            HoboCard(
+              onPressed: () async {
+                final ok = await showHoboConfirm(
+                  context,
+                  title: '退出登录？',
+                  message: '收藏、草稿与浏览历史会保留',
+                  destructive: true,
+                  confirmText: '退出',
+                );
+                if (ok != true || !context.mounted) return;
+                final settings = context.read<Settings>();
+                await repo.logout();
+                if (!context.mounted) return;
+                settings.applyLocalMode(true);
+                await repo.enterLocalMode();
+                if (context.mounted) showHoboToast(context, '已退出登录');
+              },
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  GlyphIcon(
+                    HoboGlyphs.logout,
+                    size: 18,
+                    color: context.colorScheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '退出登录',
+                    style: AppTextStyle.body
+                        .of(context)
+                        .copyWith(color: context.colorScheme.error),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1196,7 +1233,7 @@ class AboutPage extends StatelessWidget {
               HoboRow(
                 title: '开源组件',
                 subtitle: 'MD Glass (prism_ui) · dio · provider · video_player',
-                leading: const GlyphIcon(HoboGlyphs.info, size: 20),
+                leading: const GlyphIcon(SettingsGlyphs.about, size: 20),
                 onPressed: () {
                   Clipboard.setData(
                     const ClipboardData(
@@ -1207,16 +1244,17 @@ class AboutPage extends StatelessWidget {
                 },
               ),
               HoboRow(
-                title: '检查更新',
-                subtitle: '前往 GitHub 最新 Release 页面',
-                leading: const GlyphIcon(HoboGlyphs.openExternal, size: 20),
+                title: '项目主页（GitHub Pages）',
+                subtitle: Updater.homepage,
+                leading: const GlyphIcon(SettingsGlyphs.network, size: 20),
                 showChevron: true,
-                onPressed: () => openReleasePage(context),
+                onPressed: () =>
+                    openWeb(context, Updater.homepage, title: 'Hobo 主页'),
               ),
               HoboRow(
                 title: '隐私说明',
                 subtitle: '登录 Cookie 只存放在本机应用私有目录',
-                leading: const GlyphIcon(HoboGlyphs.info, size: 20),
+                leading: const GlyphIcon(SettingsGlyphs.about, size: 20),
                 onPressed: () => showHoboAlert(
                   context,
                   title: '隐私说明',

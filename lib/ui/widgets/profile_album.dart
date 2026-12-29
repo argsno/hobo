@@ -4,6 +4,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../../data/models.dart';
 import 'glyphs.dart';
+import 'image_origin.dart';
 import 'remote_image.dart';
 
 /// 主页「相册」的分页控制器。和 [FeedController] 一样只有刷新 / 续页两件事，
@@ -203,45 +204,48 @@ class _PhotoTile extends StatelessWidget {
           child: GestureDetector(
             onTap: onTap,
             onLongPress: onLongPress,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Hero(
-                    tag: 'album:${photo.pid}',
-                    createRectTween: (begin, end) =>
-                        RectTween(begin: begin, end: end),
-                    child: RemoteImage(
-                      url: photo.thumb,
-                      width: tileWidth > 0 ? tileWidth : null,
-                      maxCacheWidth: decodeWidth,
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.low,
-                      placeholderColor: context.surfaceLevel.next.colorOf(
-                        context.colorScheme,
-                      ),
-                    ),
-                  ),
-                  if (photo.isVideo)
-                    Center(
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: const ShapeDecoration(
-                          color: Color(0x66000000),
-                          shape: AppShape.full,
+            child: ImageOriginAnchor(
+              tag: 'album:${photo.pid}',
+              cornerRadius: 3,
+              fit: BoxFit.cover,
+              child: ImagePressFeedback(
+                cornerRadius: 3,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      RemoteImage(
+                        url: photo.thumb,
+                        width: tileWidth > 0 ? tileWidth : null,
+                        maxCacheWidth: decodeWidth,
+                        fit: BoxFit.cover,
+                        filterQuality: FilterQuality.low,
+                        placeholderColor: context.surfaceLevel.next.colorOf(
+                          context.colorScheme,
                         ),
-                        child: const Center(
-                          child: GlyphIcon(
-                            HoboGlyphs.play,
-                            size: 18,
-                            color: Color(0xFFFFFFFF),
+                      ),
+                      if (photo.isVideo)
+                        Center(
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: const ShapeDecoration(
+                              color: Color(0x66000000),
+                              shape: AppShape.full,
+                            ),
+                            child: const Center(
+                              child: GlyphIcon(
+                                HoboGlyphs.play,
+                                size: 18,
+                                color: Color(0xFFFFFFFF),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

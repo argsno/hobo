@@ -23,9 +23,11 @@ class FontSettingsPage extends StatelessWidget {
     final settings = context.watch<Settings>();
     final scheme = context.colorScheme;
     final scalePercent = (settings.fontScale * 100).round();
+    final lineHeightPercent = (settings.lineHeightScale * 100).round();
     final untouched =
         isDefaultFontTuning(settings.fontTuning) &&
-        (settings.fontScale - 1.0).abs() < 0.001;
+        (settings.fontScale - 1.0).abs() < 0.001 &&
+        (settings.lineHeightScale - 1.0).abs() < 0.001;
 
     return HoboPage(
       title: '字体与字号',
@@ -114,6 +116,74 @@ class FontSettingsPage extends StatelessWidget {
                     settings.applyFontScale(next);
                   },
                 ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Container(
+                    height: 0.5,
+                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Text(
+                      '行距',
+                      style: AppTextStyle.subheadline.of(context).copyWith(
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (lineHeightPercent != 100) ...[
+                      PressSurface(
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          settings.applyLineHeightScale(1.0);
+                        },
+                        shape: AppShape.full,
+                        fill: scheme.primary.withValues(alpha: 0.12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            '恢复默认',
+                            style: AppTextStyle.caption2.of(context).copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      lineHeightScaleLabel(settings.lineHeightScale),
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: true)
+                          .toTabular
+                          .copyWith(color: scheme.primary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Slider(
+                  key: const ValueKey('line-height-slider'),
+                  value: settings.lineHeightScale.clamp(
+                    lineHeightScaleMin,
+                    lineHeightScaleMax,
+                  ),
+                  min: lineHeightScaleMin,
+                  max: lineHeightScaleMax,
+                  divisions: lineHeightScaleDivisions,
+                  label: '$lineHeightPercent%',
+                  onChanged: (value) {
+                    final next = normalizeLineHeightScale(value);
+                    if ((next - settings.lineHeightScale).abs() >= 0.001) {
+                      HapticFeedback.selectionClick();
+                    }
+                    settings.applyLineHeightScale(next);
+                  },
+                ),
               ],
             ),
           ),
@@ -126,7 +196,7 @@ class FontSettingsPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
             child: Text(
-              '分类字号与全局缩放相乘生效；字重选「默认」时沿用各处原有设计。',
+              '分类字号与全局缩放相乘生效；行距按各处默认行高比例缩放；字重选「默认」时沿用各处原有设计。',
               style: AppTextStyle.caption1.of(context).copyWith(
                 color: scheme.onSurfaceVariant,
               ),

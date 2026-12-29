@@ -1436,6 +1436,7 @@ class Status {
     this.reposts = 0,
     this.comments = 0,
     this.attitudes = 0,
+    this.reads = 0,
     this.liked = false,
     this.favorited = false,
     this.region = '',
@@ -1471,6 +1472,7 @@ class Status {
   final int reposts;
   final int comments;
   final int attitudes;
+  final int reads;
   final bool liked;
   final bool favorited;
   final String region;
@@ -1533,6 +1535,7 @@ class Status {
     int? attitudes,
     int? comments,
     int? reposts,
+    int? reads,
     User? user,
   }) {
     return Status(
@@ -1548,6 +1551,7 @@ class Status {
       reposts: reposts ?? this.reposts,
       comments: comments ?? this.comments,
       attitudes: attitudes ?? this.attitudes,
+      reads: reads ?? this.reads,
       liked: liked ?? this.liked,
       favorited: favorited ?? this.favorited,
       region: region,
@@ -1607,6 +1611,7 @@ class Status {
       'reposts_count': reposts,
       'comments_count': comments,
       'attitudes_count': attitudes,
+      if (reads > 0) 'reads_count': reads,
       'liked': liked,
       'favorited': favorited,
       'region_name': region,
@@ -1646,11 +1651,23 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
     allowLinkPage: pics.isEmpty,
   );
 
+  final retweetedObj = o.obj('retweeted_status');
+  final retweeted = depth < 2 ? _parseStatus(retweetedObj, depth + 1) : null;
+  final pageIsQuotedVideo =
+      pageVideo != null &&
+      retweeted != null &&
+      _isQuotedPageVideo(page, pageVideo, retweetedObj, retweeted);
+
   // 缓存优先：`hobo_media` 是我们自己写的有序媒体，带了清晰度与视频序号，
   // 比从微博原始字段重新推断更准（也就不会把多视频微博还原成一个）。
-  final media =
+  final rawMedia =
       _mediaFromCache(o) ??
       _buildMedia(o: o, id: id, pics: pics, pageVideo: pageVideo);
+  final media = stripDuplicatedRetweetedVideos(
+    rawMedia,
+    retweeted,
+    duplicatedPageVideo: pageIsQuotedVideo ? pageVideo : null,
+  );
 
   BigPicInfo? bigPic;
   if (page != null &&
@@ -1667,10 +1684,6 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
       );
     }
   }
-
-  final retweeted = depth < 2
-      ? _parseStatus(o.obj('retweeted_status'), depth + 1)
-      : null;
 
   String? voteId;
   if (page != null) {
@@ -1756,6 +1769,10 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
     reposts: o.intOf('reposts_count'),
     comments: o.intOf('comments_count'),
     attitudes: o.intOf('attitudes_count'),
+    reads: o.count(
+      'reads_count',
+      o.count('read_count', o.count('readsCount', o.count('reads'))),
+    ),
     liked: o.boolean('liked'),
     favorited: o.boolean('favorited'),
     region: o.str('region_name'),
@@ -2138,6 +2155,124 @@ List<StatusMedia> _buildMedia({
   var index = 0;
   return [
     for (final item in out)
+      item.video != null
+          ? StatusMedia.video(item.video!.withIndex(index++))
+          : item,
+  ];
+}
+
+bool _hasAnyNonEmpty(Iterable<String> a, Set<String> b) {
+  if (b.isEmpty) return false;
+  for (final key in a) {
+    if (key.isNotEmpty && b.contains(key)) return true;
+  }
+  return false;
+}
+
+String _videoFidKey(String url) {
+  if (url.isEmpty) return '';
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return '';
+  return (uri.queryParameters['fid'] ?? '').trim();
+}
+
+Set<String> _videoPathKeys(VideoInfo video) => {
+  if (video.url.isNotEmpty) _mediaPathKey(video.url),
+  for (final quality in video.qualities)
+    if (quality.url.isNotEmpty) _mediaPathKey(quality.url),
+}..removeWhere((k) => k.isEmpty);
+
+bool _videoMatchesAny(VideoInfo candidate, List<VideoInfo> targets) {
+  final coverKey = _picKey(candidate.cover);
+  final pathKeys = _videoPathKeys(candidate);
+  final fid = _videoFidKey(candidate.url);
+  final title = candidate.title.trim();
+  for (final target in targets) {
+    if (coverKey.isNotEmpty && coverKey == _picKey(target.cover)) return true;
+    if (fid.isNotEmpty && fid == _videoFidKey(target.url)) return true;
+    if (pathKeys.isNotEmpty &&
+        _hasAnyNonEmpty(pathKeys, _videoPathKeys(target))) {
+      return true;
+    }
+    if (title.isNotEmpty &&
+        candidate.duration > Duration.zero &&
+        title == target.title.trim() &&
+        candidate.duration == target.duration) {
+      final targetCoverKey = _picKey(target.cover);
+      if (coverKey.isEmpty || targetCoverKey.isEmpty) return true;
+    }
+  }
+  return false;
+}
+
+Set<String> _videoObjectIdsOf(Map<String, dynamic>? statusObj) {
+  if (statusObj == null) return const {};
+  final ids = <String>{};
+  void collectFrom(Map<String, dynamic>? payload) {
+    if (payload == null) return;
+    final objectId = payload.str('object_id').trim();
+    if (objectId.isNotEmpty) ids.add(objectId);
+  }
+
+  collectFrom(statusObj.obj('page_info'));
+  final items = statusObj.obj('mix_media_info')?.arr('items');
+  if (items != null) {
+    for (final raw in items) {
+      final item = jObj(raw);
+      if (item == null) continue;
+      collectFrom(item.obj('data') ?? item);
+    }
+  }
+  return ids;
+}
+
+bool _isQuotedPageVideo(
+  Map<String, dynamic>? page,
+  VideoInfo pageVideo,
+  Map<String, dynamic>? retweetedObj,
+  Status retweeted,
+) {
+  final quotedVideos = retweeted.videos;
+  if (quotedVideos.isEmpty) return false;
+  final pageObjectId = (page?.str('object_id') ?? '').trim();
+  if (pageObjectId.isNotEmpty) {
+    if (_videoObjectIdsOf(retweetedObj).contains(pageObjectId)) return true;
+    if (quotedVideos.any((v) => _videoFidKey(v.url) == pageObjectId)) {
+      return true;
+    }
+  }
+  return _videoMatchesAny(pageVideo, quotedVideos);
+}
+
+/// 剔除转发正文中与原微博重复的视频（保留转发者自己的配图与不重复的视频）。
+///
+/// 微博接口有时会把 `retweeted_status` 的视频 `page_info` 镜像到外层转发对象上，
+/// 若不去重，卡片的正文区与引用块会各自渲染一次同一条视频。
+List<StatusMedia> stripDuplicatedRetweetedVideos(
+  List<StatusMedia> media,
+  Status? retweeted, {
+  VideoInfo? duplicatedPageVideo,
+}) {
+  if (retweeted == null || media.isEmpty) return media;
+  final targets = <VideoInfo>[
+    ...retweeted.videos,
+    ?duplicatedPageVideo,
+  ];
+  if (targets.isEmpty) return media;
+  var removed = false;
+  final kept = <StatusMedia>[];
+  for (final item in media) {
+    final video = item.video;
+    if (video != null && _videoMatchesAny(video, targets)) {
+      removed = true;
+      continue;
+    }
+    kept.add(item);
+  }
+  if (!removed) return media;
+  var index = 0;
+  return [
+    for (final item in kept)
       item.video != null
           ? StatusMedia.video(item.video!.withIndex(index++))
           : item,

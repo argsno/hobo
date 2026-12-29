@@ -118,6 +118,7 @@ void main() {
       expect(isDefaultFontTuning(settings.fontTuning), isTrue);
 
       settings.applyFontScale(0.95);
+      settings.applyLineHeightScale(1.25);
       settings.adjustFontTuning(FontCategory.comment, scaleSteps: 2);
       settings.adjustFontTuning(
         FontCategory.author,
@@ -125,6 +126,7 @@ void main() {
       );
 
       expect(settings.fontScale, 0.95);
+      expect(settings.lineHeightScale, 1.25);
       expect(settings.tuningOf(FontCategory.comment).scale, 1.1);
       expect(
         settings.tuningOf(FontCategory.author).weight,
@@ -134,6 +136,7 @@ void main() {
 
       final reloaded = Settings(await SharedPreferences.getInstance());
       expect(reloaded.fontScale, 0.95);
+      expect(reloaded.lineHeightScale, 1.25);
       expect(reloaded.tuningOf(FontCategory.comment).scale, 1.1);
       expect(
         reloaded.tuningOf(FontCategory.author).weight,
@@ -142,11 +145,23 @@ void main() {
 
       settings.resetTypography();
       expect(settings.fontScale, 1.0);
+      expect(settings.lineHeightScale, 1.0);
       expect(isDefaultFontTuning(settings.fontTuning), isTrue);
       expect(
         (await SharedPreferences.getInstance()).getString('font_tuning'),
         isNull,
       );
+    });
+
+    test('normalizeLineHeightScale 吸附 5% 档位并夹紧范围', () {
+      expect(normalizeLineHeightScale(0.5), lineHeightScaleMin);
+      expect(normalizeLineHeightScale(2.0), lineHeightScaleMax);
+      expect(normalizeLineHeightScale(1.13), 1.15);
+      expect(normalizeLineHeightScale(1.0), 1.0);
+      expect(normalizeLineHeightScale(double.nan), 1.0);
+      expect(lineHeightScaleLabel(0.85), '85% · 紧凑');
+      expect(lineHeightScaleLabel(1.0), '100% · 标准');
+      expect(lineHeightScaleLabel(1.25), '125% · 舒展');
     });
 
     test('formatCount 超过一万按万计数、超过一亿按亿计数', () {
@@ -175,6 +190,7 @@ void main() {
       expect(find.text('预览'), findsOneWidget);
       expect(find.text('整体字号'), findsOneWidget);
       expect(find.byKey(const ValueKey('font-scale-slider')), findsOneWidget);
+      expect(find.byKey(const ValueKey('line-height-slider')), findsOneWidget);
       expect(find.text('全部重置'), findsNothing);
 
       // 预览卡包含博主名 / 正文 / 转发 / 评论 / 楼中楼五类文本。
@@ -305,6 +321,56 @@ void main() {
       expect(styleOf('主微博正文样例').fontSize, closeTo(16.0 * 1.1, 0.01));
       expect(styleOf('原微博转发样例').fontSize, closeTo(14.0 * 0.9, 0.01));
       expect(styleOf('原微博转发样例').fontWeight, FontWeight.w600);
+
+      // 调整行距倍率时，正文与转发按各自默认行高比例同步缩放，单行博主名保持不变。
+      final authorHeightBefore = styleOf('博主甲').height;
+      settings.applyLineHeightScale(1.25);
+      await tester.pump();
+
+      expect(styleOf('主微博正文样例').height, closeTo(1.42 * 1.25, 0.001));
+      expect(styleOf('原微博转发样例').height, closeTo(1.4 * 1.25, 0.001));
+      expect(styleOf('博主甲').height, authorHeightBefore);
+    });
+
+    testWidgets('FontSettingsPage 行距滑杆实时更新预览并支持恢复默认与全部重置', (tester) async {
+      tester.view.physicalSize = _size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final settings = await _settings();
+      await tester.pumpWidget(_host(settings, const FontSettingsPage()));
+      await tester.pumpAndSettle();
+
+      TextStyle previewCommentStyle() =>
+          tester.widget<Text>(find.text('你们不会喜欢这个答案的。')).style!;
+
+      expect(previewCommentStyle().height, closeTo(1.45, 0.001));
+      expect(find.text('100% · 标准'), findsOneWidget);
+
+      settings.applyLineHeightScale(1.2);
+      await tester.pumpAndSettle();
+
+      expect(previewCommentStyle().height, closeTo(1.45 * 1.2, 0.001));
+      expect(find.text('120% · 舒展'), findsOneWidget);
+      expect(find.text('恢复默认'), findsOneWidget);
+      expect(find.text('全部重置'), findsOneWidget);
+
+      await tester.tap(find.text('恢复默认'));
+      await tester.pumpAndSettle();
+
+      expect(settings.lineHeightScale, 1.0);
+      expect(previewCommentStyle().height, closeTo(1.45, 0.001));
+      expect(find.text('恢复默认'), findsNothing);
+      expect(find.text('全部重置'), findsNothing);
+
+      settings.applyLineHeightScale(0.85);
+      await tester.pumpAndSettle();
+      expect(previewCommentStyle().height, closeTo(1.45 * 0.85, 0.001));
+
+      await tester.tap(find.text('全部重置'));
+      await tester.pumpAndSettle();
+      expect(settings.lineHeightScale, 1.0);
+      expect(find.text('全部重置'), findsNothing);
     });
   });
 }

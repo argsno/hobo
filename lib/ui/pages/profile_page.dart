@@ -661,12 +661,17 @@ class _ProfilePageState extends State<ProfilePage>
                     showBack: widget.showBack,
                     onBack: () => Navigator.of(context).maybePop(),
                     actions: actions,
+                    avatarAnchorTag: 'avatar:$_uid',
                     onAvatarTap: user.avatar.isEmpty
                         ? null
                         : () => openImages(
                             context,
                             pics: [
-                              Pic(thumb: user.avatar, large: user.avatar),
+                              Pic(
+                                thumb: user.avatar,
+                                large: user.avatar,
+                                heroTag: 'avatar:$_uid',
+                              ),
                             ],
                           ),
                     customCoverPath: customCover,
