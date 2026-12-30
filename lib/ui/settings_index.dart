@@ -145,6 +145,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     onOpen: openUiStyleSettings,
   ),
   SettingsSearchEntry(
+    title: '微博正文左右边距',
+    section: '主题与外观',
+    subtitle: '统一调整所有微博列表与详情页正文两侧留白（0–32dp）',
+    keywords: ['wb', 'zw', 'bj', '边距', '左右', '留白', '正文', '微博', '宽度'],
+    onOpen: openUiStyleSettings,
+  ),
+  SettingsSearchEntry(
     title: '减少界面动效',
     section: '主题与外观',
     subtitle: '页面转场、底栏弹簧、刷新、横幅与液态玻璃过渡改为即时切换',
@@ -312,6 +319,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     section: '浏览与显示',
     subtitle: '卡片风格 / 扁平风格切换',
     keywords: ['wb', 'zs', 'fg', '卡片', '扁平', '展示', '风格'],
+    onOpen: openSettingsBrowse,
+  ),
+  SettingsSearchEntry(
+    title: '逆序浏览',
+    section: '浏览与显示',
+    subtitle: '刷新后新微博插在当前微博上方，从下往上浏览',
+    keywords: ['nx', 'dl', 'll', '逆序', '倒序', '浏览', '从下往上', '新微博', '刷新'],
     onOpen: openSettingsBrowse,
   ),
   SettingsSearchEntry(
@@ -628,6 +642,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     subtitle: '赞赏码 · 自愿赠予，感谢支持',
     keywords: ['jz', 'zc', '捐赠', '支持', '赞赏', '赞赏码', '打赏'],
     onOpen: showDonationDialog,
+  ),
+  SettingsSearchEntry(
+    title: '软件交流群',
+    section: '系统与关于',
+    subtitle: 'AAAsoft深入交流 · QQ 群号 1015923440，可查看并复制群号',
+    keywords: ['rj', 'jlq', 'qq', '软件', '交流群', '交流', '群号', '1015923440'],
+    onOpen: openCommunityGroup,
   ),
   SettingsSearchEntry(
     title: '账号管理与退出登录',

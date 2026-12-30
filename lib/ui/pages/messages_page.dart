@@ -67,7 +67,7 @@ class _MessagesPageState extends State<MessagesPage>
   }
 
   void _markAtMeSeen() {
-    if (_tab != 0) return;
+    if (_tab != 0 || !_isForeground) return;
     maybeReadUnreadBadges(context)?.markAtMeSeen();
   }
 
@@ -104,6 +104,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   /// 评论 / 赞分栏看过即视为已读。
   void _markTabSeen(int tab) {
+    if (!_isForeground) return;
     final kind = switch (tab) {
       1 => NoticeKind.comment,
       2 => NoticeKind.like,
@@ -117,10 +118,48 @@ class _MessagesPageState extends State<MessagesPage>
     }
   }
 
+  /// 消息页被详情页等新路由盖住时仍在前台应用里，但不该清角标；
+  /// 刷新在后台完成时也要保留未读，等用户真正回到这一栏再清。
+  bool get _isForeground {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
+  /// 评论 / 赞列表原地刷新成功：只有消息页仍在前台且停在对应栏时才清。
+  void _onNoticeLoaded(int tab) {
+    if (!mounted || _tab != tab) return;
+    _markTabSeen(tab);
+  }
+
+  /// 顶栏刷新：先等未读与通知中心都回源完成，再清当前评论 / 赞栏。
+  Future<void> _refreshFromBar() async {
+    _bus.bump();
+    final unread = maybeReadUnreadBadges(context);
+    NoticeCenter? center;
+    try {
+      center = context.read<NoticeCenter>();
+    } on ProviderNotFoundException {
+      // 单测 / 未挂通知中心时只刷新列表。
+    }
+    await Future.wait<void>([
+      if (unread != null) unread.refresh(force: true),
+      if (center != null) center.refresh(force: true),
+    ]);
+    if (!mounted || !_isForeground) return;
+    _markTabSeen(_tab);
+  }
+
   Widget _pageFor(int index) => switch (index) {
     0 => _AtMeTab(reload: _bus),
-    1 => _CommentsTab(reload: _bus),
-    2 => _LikesTab(reload: _bus),
+    1 => _CommentsTab(
+      reload: _bus,
+      onLoaded: () => _onNoticeLoaded(1),
+    ),
+    2 => _LikesTab(
+      reload: _bus,
+      onLoaded: () => _onNoticeLoaded(2),
+    ),
     _ => _DmTab(reload: _bus),
   };
 
@@ -149,10 +188,7 @@ class _MessagesPageState extends State<MessagesPage>
         ),
         actions: [
           IconButton(
-            onPressed: () {
-              _bus.bump();
-              maybeReadUnreadBadges(context)?.refresh(force: true);
-            },
+            onPressed: _refreshFromBar,
             tooltip: '刷新',
             icon: const GlyphIcon(HoboGlyphs.refresh, size: 22),
           ),
@@ -336,14 +372,16 @@ class _AtMeTabState extends State<_AtMeTab> with TickerProviderStateMixin {
 
 /// 收到的评论。
 class _CommentsTab extends StatelessWidget {
-  const _CommentsTab({required this.reload});
+  const _CommentsTab({required this.reload, this.onLoaded});
 
   final Listenable reload;
+  final VoidCallback? onLoaded;
 
   @override
   Widget build(BuildContext context) {
     return NoticeList<Comment>(
       reload: reload,
+      onLoaded: onLoaded,
       loader: (page, {required force}) =>
           context.read<Repo>().commentsToMe(page, force: force),
       keyOf: (comment) => comment.id,
@@ -371,14 +409,16 @@ class _CommentsTab extends StatelessWidget {
 
 /// 收到的赞（含微博被赞与评论被赞）。
 class _LikesTab extends StatelessWidget {
-  const _LikesTab({required this.reload});
+  const _LikesTab({required this.reload, this.onLoaded});
 
   final Listenable reload;
+  final VoidCallback? onLoaded;
 
   @override
   Widget build(BuildContext context) {
     return NoticeList<LikeNotice>(
       reload: reload,
+      onLoaded: onLoaded,
       cursorLoader: (page, {cursor, required force}) =>
           context.read<Repo>().likesToMe(page, cursor: cursor, force: force),
       keyOf: (notice) => notice.id,

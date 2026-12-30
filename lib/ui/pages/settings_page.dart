@@ -16,7 +16,9 @@ import '../routes.dart';
 import '../settings_index.dart';
 import '../widgets/common.dart';
 import '../widgets/donation_dialog.dart';
+import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
+import 'community_group_page.dart' show communityGroupName, communityGroupNumber;
 
 /// 设置总入口：顶部账号卡 + 4 组 13 个二级入口 + 中文 / 拼音首字母搜索直达。
 class SettingsPage extends StatefulWidget {
@@ -264,6 +266,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 onPressed: () => openSettingsUpdate(context),
               );
             },
+          ),
+          HoboRow(
+            title: '软件交流群',
+            subtitle:
+                '$communityGroupName · 群号 $communityGroupNumber · 点击查看与复制',
+            leading: const GlyphIcon(HoboGlyphs.people, size: 20),
+            showChevron: true,
+            onPressed: () => openCommunityGroup(context),
           ),
           HoboRow(
             title: '关于 Hobo',

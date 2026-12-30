@@ -144,7 +144,7 @@ void main() {
     expect(find.text('推荐博文'), findsOneWidget);
     expect(pagerOf(tester).children.length, 2);
     expect(pagerOf(tester).index, 0);
-    expect(find.text('1. 测试热搜一号'), findsOneWidget);
+    expect(find.text('测试热搜一号'), findsOneWidget);
 
     await tester.tap(find.text('推荐博文'));
     await tester.pumpAndSettle();
@@ -175,6 +175,9 @@ void main() {
     expect(find.text('热门'), findsOneWidget);
     expect(find.text('科技'), findsOneWidget);
     expect(find.byTooltip('刷新推荐'), findsOneWidget);
+    // 搜索历史只属于热搜页，切到推荐博文后不再出现在这里。
+    expect(find.text('搜索历史'), findsNothing);
+    expect(find.byType(HoboRemovableChip), findsNothing);
   });
 
   testWidgets('四个标准视口下历史展开 + 双胶囊分页不溢出', (tester) async {

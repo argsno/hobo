@@ -103,6 +103,7 @@ String exportBackupJson({
         : encodeFontTuning(settings.fontTuning),
     'comment_style': settings.commentStyle.key,
     'comment_spacing': settings.commentSpacing,
+    'status_side_padding': settings.statusSidePadding,
     'default_comment_sort': settings.defaultCommentSort.name,
     'tablet_layout': settings.tabletLayout.index,
     'confirm_like': settings.confirmLike,
@@ -456,6 +457,10 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   }
   final commentSpacing = asDouble('comment_spacing');
   if (commentSpacing != null) settings.applyCommentSpacing(commentSpacing);
+  final statusSidePadding = asDouble('status_side_padding');
+  if (statusSidePadding != null) {
+    settings.applyStatusSidePadding(statusSidePadding);
+  }
   final defaultSort = asString('default_comment_sort');
   if (defaultSort != null) {
     settings.applyDefaultCommentSort(

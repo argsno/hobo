@@ -517,6 +517,13 @@ class Settings extends ChangeNotifier {
   /// 评论区松紧：等比缩放楼间距与楼内留白，1.0 就是默认那套。
   double _commentSpacing = 1;
 
+  /// 微博正文左右边距（dp）：所有微博列表与详情页共用。
+  double _statusSidePadding = defaultStatusSidePadding;
+
+  static const double defaultStatusSidePadding = 16;
+  static const double minStatusSidePadding = 0;
+  static const double maxStatusSidePadding = 32;
+
   /// 详情页默认评论排序（按热度 / 按时间）。
   CommentSort _defaultCommentSort = CommentSort.hot;
 
@@ -538,6 +545,10 @@ class Settings extends ChangeNotifier {
   bool _notifyBanner = true;
   NotifyInterval _notifyInterval = NotifyInterval.fifteen;
   bool _reverseBrowse = false;
+
+  /// 本次更新后的软件交流群提示是否已经展示过（只弹一次）。
+  bool _communityGroupPromptSeen = false;
+
   ImageBrowseQuality _imageBrowseQuality = ImageBrowseQuality.standard;
   DataSaverMode _dataSaverMode = DataSaverMode.off;
   bool _dataSaverHideImages = false;
@@ -798,6 +809,10 @@ class Settings extends ChangeNotifier {
     _commentSpacing = normalizeCommentSpacing(
       _readDouble('comment_spacing', 1),
     );
+    _statusSidePadding = _readDouble(
+      'status_side_padding',
+      defaultStatusSidePadding,
+    ).clamp(minStatusSidePadding, maxStatusSidePadding).roundToDouble();
     _defaultCommentSort =
         _readStringOrNull('default_comment_sort') == CommentSort.time.name
         ? CommentSort.time
@@ -815,6 +830,10 @@ class Settings extends ChangeNotifier {
       _readIntOrNull('notify_interval'),
     );
     _reverseBrowse = _readBool('reverse_browse', false);
+    _communityGroupPromptSeen = _readBool(
+      'community_group_prompt_seen',
+      false,
+    );
     _imageBrowseQuality = ImageBrowseQuality.fromKey(
       _readStringOrNull('image_browse_quality'),
     );
@@ -1021,6 +1040,9 @@ class Settings extends ChangeNotifier {
   /// 评论区松紧倍数（0.7–1.6），1.0 是默认间距。
   double get commentSpacing => _commentSpacing;
 
+  /// 微博正文左右边距（0–32dp，默认 16dp）。
+  double get statusSidePadding => _statusSidePadding;
+
   CommentSort get defaultCommentSort => _defaultCommentSort;
 
   /// 屏幕形态开关：跟随屏幕 / 总是平板 / 总是手机。
@@ -1035,6 +1057,7 @@ class Settings extends ChangeNotifier {
   bool get notifyBanner => _notifyBanner;
   NotifyInterval get notifyInterval => _notifyInterval;
   bool get reverseBrowse => _reverseBrowse;
+  bool get communityGroupPromptSeen => _communityGroupPromptSeen;
   ImageBrowseQuality get imageBrowseQuality => _imageBrowseQuality;
   DataSaverMode get dataSaverMode => _dataSaverMode;
   bool get dataSaverHideImages => _dataSaverHideImages;
@@ -1550,6 +1573,16 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
+  void applyStatusSidePadding(double value) {
+    final next = value
+        .clamp(minStatusSidePadding, maxStatusSidePadding)
+        .roundToDouble();
+    if ((_statusSidePadding - next).abs() < 0.001) return;
+    _statusSidePadding = next;
+    _prefs.setDouble('status_side_padding', next);
+    notifyListeners();
+  }
+
   void applyDefaultCommentSort(CommentSort value) {
     if (_defaultCommentSort == value) return;
     _defaultCommentSort = value;
@@ -1613,8 +1646,16 @@ class Settings extends ChangeNotifier {
   }
 
   void applyReverseBrowse(bool value) {
+    if (_reverseBrowse == value) return;
     _reverseBrowse = value;
     _prefs.setBool('reverse_browse', value);
+    notifyListeners();
+  }
+
+  void applyCommunityGroupPromptSeen(bool value) {
+    if (_communityGroupPromptSeen == value) return;
+    _communityGroupPromptSeen = value;
+    _prefs.setBool('community_group_prompt_seen', value);
     notifyListeners();
   }
 

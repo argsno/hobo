@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hobo/app.dart';
@@ -26,6 +27,7 @@ Future<({Settings settings, Store store, Repo repo, Directory tmp})> _pumpApp(
 }) async {
   SharedPreferences.setMockInitialValues({
     'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
     'font_scale': textScale,
     'notify_interval': 0,
     'auto_check_update': false,
@@ -329,9 +331,14 @@ void main() {
           textScale: scale,
           initialPrefs: {'ui_style': UiStyle.material3.index},
         );
-        final barRect = tester.getRect(find.byType(NavigationBar));
+        final bar = find.byType(NavigationBar);
+        final barRect = tester.getRect(bar);
         final fabRect = tester.getRect(find.byType(FloatingActionButton));
         expect(barRect.width, closeTo(size.width, 0.5));
+        expect(
+          barRect.height,
+          closeTo(NavigationDock.heightOf(tester.element(bar)), 0.5),
+        );
         expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
         expect(find.byType(NavigationDock), findsNothing);
       }
@@ -355,9 +362,13 @@ void main() {
             'm3_dock_layout': M3DockLayout.floating.indexValue,
           },
         );
-        final barRect = tester.getRect(find.byType(M3FloatingNavigationBar));
+        final bar = find.byType(M3FloatingNavigationBar);
+        final barRect = tester.getRect(bar);
         final fabRect = tester.getRect(find.byType(FloatingActionButton));
-        expect(barRect.height, closeTo(m3FloatingBarHeight, 0.5));
+        expect(
+          barRect.height,
+          closeTo(NavigationDock.heightOf(tester.element(bar)), 0.5),
+        );
         expect(barRect.width, closeTo(dockBarWidthFor(size.width, 4), 0.5));
         expect(barRect.center.dx, closeTo(size.width / 2, 0.5));
         expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
@@ -380,6 +391,74 @@ void main() {
       );
       final prismRail = tester.getSize(find.byType(NavigationSidebar));
       expect(prismRail.width, closeTo(railCompactWidth, 0.5));
+    });
+  });
+
+  group('液态玻璃 FAB', () {
+    testWidgets('首页发微博 FAB：Prism 液态玻璃开启时是玻璃面板，关闭后退回 FloatingActionButton', (
+      tester,
+    ) async {
+      final data = await _pumpApp(
+        tester,
+        loggedIn: true,
+        initialPrefs: {'ui_style': UiStyle.prism.index},
+      );
+      final fab = find.byType(HoboGlassFab);
+      expect(fab, findsOneWidget);
+      final glassFinder = find.descendant(
+        of: fab,
+        matching: find.byType(LiquidGlass),
+      );
+      expect(glassFinder, findsOneWidget);
+      expect(
+        find.descendant(of: fab, matching: find.byType(FloatingActionButton)),
+        findsNothing,
+      );
+      expect(tester.widget<HoboGlassFab>(fab).onLongPress, isNotNull);
+
+      final scheme = tester.element(fab).colorScheme;
+      final glass = tester.widget<LiquidGlass>(glassFinder);
+      expect(glass.style.tint, scheme.primary.withValues(alpha: 0.46));
+      expect(glass.borderRadius, BorderRadius.circular(28));
+      final glassRect = tester.getRect(glassFinder);
+      expect(glassRect.width, closeTo(56, 0.5));
+      expect(glassRect.height, closeTo(56, 0.5));
+
+      data.settings.applyLiquidGlass(LiquidGlassLevel.off);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(of: fab, matching: find.byType(LiquidGlass)),
+        findsNothing,
+      );
+      final fallback = find.descendant(
+        of: fab,
+        matching: find.byType(FloatingActionButton),
+      );
+      expect(fallback, findsOneWidget);
+      expect(
+        tester.widget<FloatingActionButton>(fallback).tooltip,
+        '发微博（长按打开草稿箱）',
+      );
+    });
+
+    testWidgets('M3 下首页发微博 FAB 仍退回 FloatingActionButton', (tester) async {
+      final data = await _pumpApp(
+        tester,
+        loggedIn: true,
+        initialPrefs: {'ui_style': UiStyle.material3.index},
+      );
+      expect(data.settings.liquidGlass, LiquidGlassLevel.standard);
+      final fab = find.byType(HoboGlassFab);
+      expect(fab, findsOneWidget);
+      expect(
+        find.descendant(of: fab, matching: find.byType(LiquidGlass)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: fab, matching: find.byType(FloatingActionButton)),
+        findsOneWidget,
+      );
     });
   });
 
@@ -411,5 +490,56 @@ void main() {
       expect(find.byType(NavigationSidebar), findsNothing);
       expect(find.byType(TwoPaneScaffold), findsNothing);
     });
+  });
+
+  testWidgets('更新后首次启动弹出交流群提示，可复制群号且只弹一次', (tester) async {
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        calls.add(call);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    final env = await _pumpApp(
+      tester,
+      initialPrefs: {'community_group_prompt_seen': false},
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('软件交流群'), findsOneWidget);
+    expect(find.text('群号 1015923440'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('community-group-avatar-64')),
+      findsOneWidget,
+      reason: '首次提示也展示群头像',
+    );
+    expect(
+      env.settings.communityGroupPromptSeen,
+      isTrue,
+      reason: '提示展示后立即记录，重启不会再弹',
+    );
+
+    await tester.tap(find.text('复制群号'));
+    await tester.pumpAndSettle();
+    final writes = calls
+        .where((call) => call.method == 'Clipboard.setData')
+        .toList();
+    expect(
+      (writes.last.arguments as Map)['text'],
+      '1015923440',
+      reason: '提示里可以直接复制群号',
+    );
+    expect(find.text('软件交流群'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('软件交流群'), findsNothing, reason: '同一进程内不会重复弹');
   });
 }

@@ -130,6 +130,7 @@ void main() {
     expect(find.text('微博页栏目'), findsOneWidget);
     expect(find.text('栏目展示方式'), findsOneWidget);
     expect(find.text('微博展示风格'), findsOneWidget);
+    expect(find.text('逆序浏览'), findsOneWidget);
 
     HoboRow rowOf(String title) => tester.widget<HoboRow>(
       find.ancestor(
@@ -153,6 +154,22 @@ void main() {
     await tester.tap(find.text('扁平').last);
     await tester.pumpAndSettle();
     expect(settings.statusDisplayStyle, StatusDisplayStyle.flat);
+
+    final reverseSwitch = tester.widget<Switch>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('逆序浏览'),
+              matching: find.byType(HoboRow),
+            )
+            .first,
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(reverseSwitch.value, isFalse);
+    reverseSwitch.onChanged!(true);
+    await tester.pumpAndSettle();
+    expect(settings.reverseBrowse, isTrue);
   });
 
   testWidgets('扁平风格下微博卡片无底色无边框，卡片风格保持原样', (tester) async {

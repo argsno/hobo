@@ -17,6 +17,7 @@ import '../data/unread_badges.dart';
 import '../data/update.dart';
 import '../platform_support.dart';
 import 'chrome.dart';
+import 'pages/community_group_page.dart';
 import 'pages/feed_page.dart';
 import 'pages/messages_page.dart';
 import 'pages/onboarding_page.dart';
@@ -27,6 +28,7 @@ import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
 import 'widgets/mini_video_player.dart';
 import 'widgets/remote_image.dart';
+import 'widgets/tab_transition.dart';
 import 'widgets/update_dialog.dart';
 
 /// 计算主壳根路由是否放行系统返回（返回 `true` 时 Android 才播放原生「返回桌面」预测动画）。
@@ -55,6 +57,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
   /// 平板双栏右侧那半边的状态：跨栏切换不丢，返回键也先落到它身上。
   final DetailPaneController _detailPane = DetailPaneController();
   bool _autoUpdateTriggered = false;
+  bool _promptsScheduled = false;
 
   /// 开启「退出前二次确认」时，首次返回置位 2.5 秒：期间放行系统返回，
   /// 第二次返回可直接触发系统原生「返回桌面」预测动画。
@@ -78,7 +81,6 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
     SystemNotifications.onTap = _onNotificationTap;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(NetworkType.refresh());
-      unawaited(_checkAutoUpdate());
       unawaited(_consumeInitialLaunchAction());
       if (!mounted) return;
       // 通知中心起来以后自己排定时拉取，新通知回到这里弹横幅。
@@ -163,6 +165,26 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
         if (mounted) openNoticeCenter(context);
       },
     );
+  }
+
+  /// 更新后首次启动先显示一次软件交流群提示，关闭后再检查更新，避免两个
+  /// 弹窗叠在一起。新装用户会等欢迎页结束后再走到这里。
+  void _scheduleStartupPrompts() {
+    if (_promptsScheduled) return;
+    _promptsScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_runStartupPrompts());
+    });
+  }
+
+  Future<void> _runStartupPrompts() async {
+    final settings = context.read<Settings>();
+    if (!settings.communityGroupPromptSeen) {
+      settings.applyCommunityGroupPromptSeen(true);
+      await showCommunityGroupDialog(context);
+    }
+    if (!mounted) return;
+    await _checkAutoUpdate();
   }
 
   /// 冷启动后在首页静默检测一次更新；有新版本且未勾选「不再提醒」时弹出更新窗口。
@@ -402,6 +424,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
     if (!v2WelcomeShown) {
       return const OnboardingPage();
     }
+    _scheduleStartupPrompts();
     final isM3 = uiStyle == UiStyle.material3;
     final disabled = context.disableAnimations;
     final dockAvatar = profileTabAvatar && hasSession ? ownAvatar : '';
@@ -413,9 +436,9 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           ? ProfilePage(key: ValueKey('me-$uid'), showBack: false)
           : const _GuestMePage(),
     ];
-    final tabs = _TabCrossFadeHost(isM3: isM3, index: _index, children: pages);
+    final tabs = TabCrossFadeHost(index: _index, children: pages);
     final feedFab = _index == 0
-        ? FloatingActionButton(
+        ? HoboGlassFab(
             tooltip: '发微博（长按打开草稿箱）',
             onPressed: () async {
               final chrome = context.read<ChromeController>();
@@ -543,63 +566,6 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// 保留 [IndexedStack] 保活状态；M3 下切 Tab 触发 180ms 轻量 Fade-Through。
-class _TabCrossFadeHost extends StatefulWidget {
-  const _TabCrossFadeHost({
-    required this.isM3,
-    required this.index,
-    required this.children,
-  });
-
-  final bool isM3;
-  final int index;
-  final List<Widget> children;
-
-  @override
-  State<_TabCrossFadeHost> createState() => _TabCrossFadeHostState();
-}
-
-class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _fade = AnimationController(
-    vsync: this,
-    duration: M3Motion.fadeThroughDuration,
-    value: 1,
-  );
-
-  @override
-  void didUpdateWidget(covariant _TabCrossFadeHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isM3 &&
-        oldWidget.index != widget.index &&
-        !context.disableAnimations) {
-      _fade.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _fade.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stack = IndexedStack(
-      index: widget.index,
-      children: widget.children,
-    );
-    if (!widget.isM3 || context.disableAnimations) return stack;
-    return FadeTransition(
-      opacity: CurvedAnimation(
-        parent: _fade,
-        curve: Easing.emphasizedDecelerate,
-      ),
-      child: stack,
     );
   }
 }

@@ -47,7 +47,7 @@ class ComposePage extends StatefulWidget {
 }
 
 class _ComposePageState extends State<ComposePage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, KeyboardHeightCapture<ComposePage> {
   late final TextEditingController _text = TextEditingController(
     text: widget.initialText,
   );
@@ -210,10 +210,7 @@ class _ComposePageState extends State<ComposePage>
       _videoFile = null;
       if (mounted) setState(() {});
       if (_livePhotoCount > 0 && mounted) {
-        showHoboToast(
-          context,
-          '检测到 $_livePhotoCount 张实况图（网页端当前可能按静图上传）',
-        );
+        showHoboToast(context, '检测到 $_livePhotoCount 张实况图（网页端当前可能按静图上传）');
       }
     } on Object catch (e) {
       if (mounted) {
@@ -283,7 +280,11 @@ class _ComposePageState extends State<ComposePage>
       title: '谁可以评论',
       choices: [
         HoboChoice(value: 0, label: '所有人', selected: _commentPermission == 0),
-        HoboChoice(value: 1, label: '仅我关注的人', selected: _commentPermission == 1),
+        HoboChoice(
+          value: 1,
+          label: '仅我关注的人',
+          selected: _commentPermission == 1,
+        ),
         HoboChoice(value: 2, label: '仅粉丝', selected: _commentPermission == 2),
         HoboChoice(value: 3, label: '关闭评论', selected: _commentPermission == 3),
       ],
@@ -353,10 +354,11 @@ class _ComposePageState extends State<ComposePage>
       ),
     );
     if (created == true && mounted) {
-      final opts = [opt1Ctrl.text, opt2Ctrl.text, opt3Ctrl.text]
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
+      final opts = [
+        opt1Ctrl.text,
+        opt2Ctrl.text,
+        opt3Ctrl.text,
+      ].map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
       if (titleCtrl.text.trim().isEmpty || opts.length < 2) {
         showHoboToast(context, '请填写标题和至少 2 个选项', level: BannerLevel.warning);
       } else {
@@ -476,11 +478,7 @@ class _ComposePageState extends State<ComposePage>
           visible: _visibility.code,
         );
       } else {
-        await repo.publish(
-          text,
-          picIds,
-          visible: _visibility.code,
-        );
+        await repo.publish(text, picIds, visible: _visibility.code);
       }
       if (!mounted) return;
       if (widget.draftTime != null) {
@@ -539,11 +537,7 @@ class _ComposePageState extends State<ComposePage>
           ]);
         } on Object catch (e) {
           if (mounted) {
-            showHoboToast(
-              context,
-              '保存草稿图片失败：$e',
-              level: BannerLevel.error,
-            );
+            showHoboToast(context, '保存草稿图片失败：$e', level: BannerLevel.error);
           }
           if (text.isEmpty) return true;
         }
@@ -597,12 +591,7 @@ class _ComposePageState extends State<ComposePage>
           children: [
             Expanded(
               child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  pageTopInset(context),
-                  16,
-                  16,
-                ),
+                padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 16),
                 children: [
                   HoboCard(
                     padding: const EdgeInsets.all(14),
@@ -618,11 +607,13 @@ class _ComposePageState extends State<ComposePage>
                           decoration: const InputDecoration.collapsed(
                             hintText: '分享新鲜事…（输入 @ 提及用户，# 插入话题）',
                           ),
-                          style: AppTextStyle.body.of(context).copyWith(
-                            fontSize: 16,
-                            height: 1.5,
-                            color: scheme.onSurface,
-                          ),
+                          style: AppTextStyle.body
+                              .of(context)
+                              .copyWith(
+                                fontSize: 16,
+                                height: 1.5,
+                                color: scheme.onSurface,
+                              ),
                         ),
                         if (_videoFile != null) ...[
                           const SizedBox(height: 10),
@@ -670,12 +661,14 @@ class _ComposePageState extends State<ComposePage>
                                 HoboRemovableChip(
                                   label: '位置：$_poiName',
                                   onPressed: () => unawaited(_pickPoi()),
-                                  onDeleted: () => setState(() => _poiName = ''),
+                                  onDeleted: () =>
+                                      setState(() => _poiName = ''),
                                 ),
                               if (_voteUrl.isNotEmpty)
                                 HoboRemovableChip(
                                   label: '已挂载投票',
-                                  onDeleted: () => setState(() => _voteUrl = ''),
+                                  onDeleted: () =>
+                                      setState(() => _voteUrl = ''),
                                 ),
                               if (_scheduledAt != null)
                                 HoboRemovableChip(
@@ -716,10 +709,12 @@ class _ComposePageState extends State<ComposePage>
                           children: [
                             Text(
                               '${_images.length}/9 张图片',
-                              style: AppTextStyle.caption1.of(context).copyWith(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant,
-                              ),
+                              style: AppTextStyle.caption1
+                                  .of(context)
+                                  .copyWith(
+                                    fontSize: 12,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
                             ),
                             const Spacer(),
                             PressScale(
@@ -774,10 +769,12 @@ class _ComposePageState extends State<ComposePage>
                             const SizedBox(width: 12),
                             Text(
                               '${_text.text.length}',
-                              style: AppTextStyle.caption1.of(context).copyWith(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant,
-                              ),
+                              style: AppTextStyle.caption1
+                                  .of(context)
+                                  .copyWith(
+                                    fontSize: 12,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
                             ),
                           ],
                         ),
@@ -809,11 +806,13 @@ class _ComposePageState extends State<ComposePage>
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Text(
                       '发表即表示同意微博社区公约。图片会先上传到微博图床再随正文提交。',
-                      style: AppTextStyle.caption1.of(context).copyWith(
-                        fontSize: 11,
-                        height: 1.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(
+                            fontSize: 11,
+                            height: 1.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
                     ),
                   ),
                 ],
@@ -871,15 +870,18 @@ class _ComposePageState extends State<ComposePage>
                             icon: const GlyphIcon(HoboGlyphs.clock, size: 20),
                           ),
                           IconButton(
-                            onPressed: () => unawaited(_pickCommentPermission()),
+                            onPressed: () =>
+                                unawaited(_pickCommentPermission()),
                             tooltip: '评论权限',
                             icon: const GlyphIcon(HoboGlyphs.lock, size: 19),
                           ),
                           IconButton(
                             onPressed: () => _setEmoji(!_showEmoji),
-                            tooltip: '表情',
+                            tooltip: _showEmoji ? '键盘' : '表情',
                             icon: GlyphIcon(
-                              HoboGlyphs.emoji,
+                              _showEmoji
+                                  ? HoboGlyphs.keyboard
+                                  : HoboGlyphs.emoji,
                               size: 22,
                               color: _showEmoji
                                   ? scheme.primary
@@ -903,11 +905,13 @@ class _ComposePageState extends State<ComposePage>
                   const SizedBox(width: 8),
                   Text(
                     _originalImage ? '原图上传' : '高清压缩',
-                    style: AppTextStyle.caption2.of(context).copyWith(
-                      color: _originalImage
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
+                    style: AppTextStyle.caption2
+                        .of(context)
+                        .copyWith(
+                          color: _originalImage
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
                   ),
                 ],
               ),
@@ -916,7 +920,7 @@ class _ComposePageState extends State<ComposePage>
               sizeFactor: _emojiCurve,
               alignment: Alignment.topCenter,
               child: WeiboEmojiPanel(
-                height: 240,
+                height: emojiPanelHeight(240, bottomPad),
                 bottomPadding: bottomPad,
                 onSelect: (phrase) => insertTextAtCursor(_text, phrase),
               ),

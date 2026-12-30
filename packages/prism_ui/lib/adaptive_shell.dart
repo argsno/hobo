@@ -178,7 +178,8 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
               if (liftedFab != null)
                 Positioned(
                   right: 16,
-                  bottom: bottomMargin + m3_nav.m3FloatingBarHeight + 16,
+                  bottom:
+                      bottomMargin + NavigationDock.heightOf(context) + 16,
                   child: liftedFab,
                 ),
               Positioned(
@@ -225,7 +226,7 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
             if (hasFab)
               Positioned(
                 right: 16,
-                bottom: m3_nav.m3FixedBarHeight + bottomPadding + 16,
+                bottom: NavigationDock.heightOf(context) + bottomPadding + 16,
                 child: widget.dockWrapper?.call(
                       context,
                       widget.floatingActionButton!,

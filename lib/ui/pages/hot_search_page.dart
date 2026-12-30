@@ -187,7 +187,7 @@ class _HotSearchPageState extends State<HotSearchPage> {
               child: Column(
                 children: [
                   for (var i = 0; i < items.length; i++)
-                    _HotRow(
+                    HotRankRow(
                       item: items[i],
                       showDivider: i != items.length - 1,
                       onPressed: () => _pick(items[i]),
@@ -213,8 +213,11 @@ class _HotSearchPageState extends State<HotSearchPage> {
 }
 
 /// 榜单的一行：名次 + 标题 + 角标（热 / 新 / 沸 / 爆）。
-class _HotRow extends StatelessWidget {
-  const _HotRow({
+///
+/// 发现页的热搜页直接复用这一行渲染完整榜单，保证两处榜单条目一致。
+class HotRankRow extends StatelessWidget {
+  const HotRankRow({
+    super.key,
     required this.item,
     required this.showDivider,
     required this.onPressed,

@@ -143,6 +143,7 @@ class HoboCapsule<T> extends StatefulWidget {
     this.minSegmentWidth = 64.0,
     this.segmentHorizontalPadding = 28.0,
     this.padding = const EdgeInsets.all(4),
+    this.labelStyle,
   });
 
   /// 轨道内边距（滑块与文字都在这层里面）。
@@ -196,6 +197,11 @@ class HoboCapsule<T> extends StatefulWidget {
   final double segmentHorizontalPadding;
 
   final EdgeInsets padding;
+
+  /// 标签文字样式；不传时用 `AppTextStyle.subheadline`。
+  ///
+  /// 窄条场景（例如底栏并排两枚胶囊）可在这里调小字号，避免文案被省略。
+  final TextStyle? labelStyle;
 
   @override
   State<HoboCapsule<T>> createState() => _HoboCapsuleState<T>();
@@ -565,7 +571,7 @@ class _HoboCapsuleState<T> extends State<HoboCapsule<T>>
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final baseStyle = AppTextStyle.subheadline.of(context);
+    final baseStyle = widget.labelStyle ?? AppTextStyle.subheadline.of(context);
     final animation = Listenable.merge([
       _pos,
       _jelly,

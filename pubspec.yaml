@@ -2,7 +2,7 @@ name: hobo
 description: "Hobo — 微博客户端，MD Glass 双设计语言体系，Flutter 实现。"
 publish_to: 'none'
 
-version: 2.1.2+50
+version: 2.1.3+55
 environment:
   sdk: ^3.13.5
 
@@ -39,3 +39,5 @@ flutter:
     - assets/icon/hobo_icon.png
     # 设置 → 关于 → 捐赠 里的赞赏码。
     - assets/donate/donate_qr.png
+    # 软件交流群的群头像。
+    - assets/community/group_avatar.jpg

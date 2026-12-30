@@ -331,6 +331,15 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
                 onPressed: () => _pickStatusDisplayStyle(settings),
               ),
               HoboRow(
+                title: '逆序浏览',
+                subtitle: '刷新后新微博插在当前微博上方，从下往上浏览（仅时间排序栏目）',
+                leading: const GlyphIcon(HoboGlyphs.refresh, size: 20),
+                trailing: Switch(
+                  value: settings.reverseBrowse,
+                  onChanged: settings.applyReverseBrowse,
+                ),
+              ),
+              HoboRow(
                 title: '附近城市',
                 subtitle: settings.nearbyCustom
                     ? settings.nearbyPlaceName

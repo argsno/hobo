@@ -36,6 +36,7 @@ class _FeedPageState extends State<FeedPage>
 
   final Map<String, FeedController> _controllers = {};
   final Map<String, ScrollController> _scrolls = {};
+  final Map<String, GlobalKey<StatusListState>> _listKeys = {};
   final Set<String> _restoredKeys = {};
 
   /// 从磁盘快照恢复时记下的锚点（停在哪条微博、项内偏移多少）。
@@ -189,9 +190,17 @@ class _FeedPageState extends State<FeedPage>
       ? _displayedTabKey
       : (_settings?.feedTabKey ?? '');
 
-  /// 单击底栏「微博」或当前分组胶囊：滚在下方时立即平滑回顶，已在顶部时刷新。
+  /// 单击底栏「微博」或当前分组胶囊：普通模式滚在下方时立即平滑回顶，
+  /// 已在顶部时刷新；逆序浏览时直接在原地刷新，不改变当前阅读位置。
   Future<void> _handleHomeTop() async {
     final key = _activeTabKey;
+    final controller = _controllers[key];
+    // 逆序浏览时单击当前栏目直接在原地刷新：新微博插在当前阅读位置上方，
+    // 不先把人拉回列表顶部。
+    if (controller != null && controller.reverseBrowseActive) {
+      await _refreshCurrent(key);
+      return;
+    }
     final scroll = _scrolls[key];
     if (scroll != null && scroll.hasClients && scroll.position.pixels > 8) {
       await _scrollToTop(key);
@@ -209,13 +218,41 @@ class _FeedPageState extends State<FeedPage>
     if (controller == null) return;
     final reachedTop = await _scrollToTop(key);
     if (!mounted || !reachedTop) return;
-    await controller.refresh();
+    await _refreshCurrent(key);
+  }
+
+  /// 刷新当前栏目到最新，成功后清掉旧标记并记下新的浏览位置。
+  Future<void> _refreshCurrent(String key) async {
+    final controller = _controllers[key];
+    if (controller == null) return;
+    await _refreshWithAnchor(controller, key);
     if (!mounted) return;
     if (controller.error != null) return;
     _clearLastReadMarker(key);
     if (mounted) {
       _snapshotSignatures.remove(key);
       _saveTab(key);
+    }
+  }
+
+  /// 刷新一个栏目，并在逆序浏览真正前插了新微博后，把刷新前最上面那条
+  /// 微博放回原视口位置：新内容留在它上方，用户从下往上读。
+  Future<void> _refreshWithAnchor(
+    FeedController controller,
+    String key,
+  ) async {
+    final list = _listKeys[key]?.currentState;
+    final anchor = controller.reverseBrowseActive
+        ? list?.capturePrependAnchor()
+        : null;
+    await controller.refresh();
+    if (!mounted || anchor == null) return;
+    if (controller.lastReversePrependCount <= 0) return;
+    _restoring = true;
+    try {
+      await list?.restorePrependAnchor(anchor);
+    } finally {
+      _restoring = false;
     }
   }
 
@@ -389,12 +426,16 @@ class _FeedPageState extends State<FeedPage>
           (cursor, {required force}) =>
               repo.friends(maxId: cursor, force: force),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.circle:
         return FeedController(
           (cursor, {required force}) =>
               repo.circle(maxId: cursor, force: force),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.recommend:
         return FeedController(
@@ -407,24 +448,32 @@ class _FeedPageState extends State<FeedPage>
           (cursor, {required force}) =>
               _loadOriginalFeed(repo, cursor, force: force),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.special:
         return FeedController(
           (cursor, {required force}) =>
               repo.special(maxId: cursor, force: force),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.secret:
         return FeedController(
           (cursor, {required force}) =>
               repo.secret(maxId: cursor, force: force),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.local:
         return FeedController(
           (cursor, {required force}) =>
               repo.localFollows(maxId: cursor, force: force),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.favorites:
         return FeedController(
@@ -446,6 +495,8 @@ class _FeedPageState extends State<FeedPage>
         return FeedController(
           (cursor, {required force}) => repo.groupFeed(gid, maxId: cursor),
           keepPreviousOnRefresh: true,
+          supportsReverseBrowse: true,
+          reverseBrowseEnabled: () => _settings?.reverseBrowse ?? false,
         );
       case FeedTabItem.none:
         return FeedController(
@@ -1014,11 +1065,12 @@ class _FeedPageState extends State<FeedPage>
             ),
           ]
         : const <Widget>[];
-    final side = context.select<Settings, bool>((s) => s.flatStatusStyle)
-        ? 10.0
-        : 16.0;
+    final side = statusSideOf(context);
     return StatusList(
-      key: ValueKey('feed-${tab.key}'),
+      key: _listKeys.putIfAbsent(
+        tab.key,
+        () => GlobalKey<StatusListState>(),
+      ),
       controller: _controllerFor(tab),
       scrollController: _scrollFor(tab.key),
       onScroll: _handleScroll,
@@ -1039,7 +1091,7 @@ class _FeedPageState extends State<FeedPage>
       onRefresh: () async {
         context.read<ChromeController>().setHidden(false);
         final controller = _controllerFor(tab);
-        await controller.refresh();
+        await _refreshWithAnchor(controller, tab.key);
         if (!mounted) return;
         if (controller.error != null) return;
         // 刷新到最新以后，旧的「上次刷到这里」就没有意义了。

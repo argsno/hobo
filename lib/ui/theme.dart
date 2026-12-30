@@ -208,6 +208,23 @@ Color monetSubPostSurface(
   );
 }
 
+/// 扁平微博列表 / 详情页的底色：在页面底色上叠一层主题容器色，让换强调色、
+/// 配色风格（Prism 与 M3 各变体）或浅深色时页面都能跟着变。
+///
+/// 浅色叠 [ColorScheme.primaryContainer] 32%，深色 20%；AMOLED 纯黑保持纯黑。
+Color flatStatusSurface(ColorScheme scheme, {bool isM3 = false}) {
+  final page = SurfaceLevel.page.colorOf(scheme, m3: isM3);
+  final pureBlack =
+      scheme.brightness == Brightness.dark &&
+      scheme.surface == const Color(0xFF000000);
+  if (pureBlack) return page;
+  final alpha = scheme.brightness == Brightness.dark ? 0.20 : 0.32;
+  return Color.alphaBlend(
+    scheme.primaryContainer.withValues(alpha: alpha),
+    page,
+  );
+}
+
 /// 背景图模式下的半透明表面：
 /// - Prism：页 < 卡片 < 浮层依次更实，保证底图可见且文字对比度不靠纯色硬撑；
 /// - M3 Expressive：交由 [m3BackdropColorScheme] 按用户不透明度与对比度联锁计算，卡片保持零模糊。

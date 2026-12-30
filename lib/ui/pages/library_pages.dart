@@ -274,9 +274,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   )
                 : ListView.separated(
                     padding: EdgeInsets.fromLTRB(
-                      16,
+                      statusSideOf(context),
                       4,
-                      16,
+                      statusSideOf(context),
                       pageBottomInset(context),
                     ),
                     itemCount: visible.length + 1,
