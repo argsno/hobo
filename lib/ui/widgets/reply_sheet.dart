@@ -786,6 +786,12 @@ class _ReplySheetState extends State<_ReplySheet>
           child: WeiboEmojiPanel(
             height: emojiPanelHeight(224, bottomPad),
             bottomPadding: bottomPad,
+            // 弹窗自身已铺玻璃材质时，表情面板保持透明避免盖出不透明色块。
+            backgroundColor: (context.isM3
+                    ? context.isM3GlassOn
+                    : LiquidGlassScope.of(context))
+                ? const Color(0x00000000)
+                : null,
             onSelect: (phrase) => insertTextAtCursor(_text, phrase),
           ),
         ),

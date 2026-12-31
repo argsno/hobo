@@ -1052,6 +1052,9 @@ class StatusListState extends State<StatusList> {
     // 平板双栏：右栏正在显示哪一条。手机上没有 [DetailPaneScope]，恒为 null。
     final selection = DetailPaneScope.maybeOf(context)?.selection;
     final flat = context.select<Settings, bool>((s) => s.flatStatusStyle);
+    final monetColors = context.select<Settings, bool>(
+      (s) => s.statusColorsMonet,
+    );
     // 所有微博列表共用同一个左右边距设置；调用方只决定上下留白。
     final side = statusSideOf(context);
     final padding =
@@ -1096,9 +1099,20 @@ class StatusListState extends State<StatusList> {
               side,
             ),
     );
-    if (!flat) return content;
+    // 卡片与扁平两种展示风格共用同一层 Monet 底色：卡片模式此前只有中性
+    // 页面底，切到卡片后就看不出壁纸取色；扁平模式则靠它承接主题色。
+    // 设置里关掉「微博底色跟随 Monet」后恢复中性页面底，不再额外铺层。
+    final base = SurfaceLevel.page.colorOf(
+      context.colorScheme,
+      m3: context.isM3,
+    );
+    final surface = monetColors
+        ? statusSurface(context.colorScheme, isM3: context.isM3)
+        : base;
+    // 纯黑 / 单色主题与背景图半透明模式不额外铺层，避免多实一层盖住底图。
+    if (surface == base) return content;
     return ColoredBox(
-      color: flatStatusSurface(context.colorScheme, isM3: context.isM3),
+      color: surface,
       child: content,
     );
   }

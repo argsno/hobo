@@ -13,7 +13,7 @@ import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../../data/translator.dart';
 import '../routes.dart';
-import '../theme.dart' show flatStatusSurface, formatCount;
+import '../theme.dart' show formatCount, statusSurface;
 import '../widgets/capsule.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
@@ -770,15 +770,19 @@ class _DetailPageState extends State<DetailPage> {
         action: TextButton(onPressed: _loadStatus, child: const Text('重试')),
       );
     }
-    final (:commentStyle, :commentSpacing, :flatStatus) = context
+    final (:commentStyle, :commentSpacing, :monetColors) = context
         .select<
           Settings,
-          ({CommentStyle commentStyle, double commentSpacing, bool flatStatus})
+          ({
+            CommentStyle commentStyle,
+            double commentSpacing,
+            bool monetColors,
+          })
         >(
           (s) => (
             commentStyle: s.commentStyle,
             commentSpacing: s.commentSpacing,
-            flatStatus: s.flatStatusStyle,
+            monetColors: s.statusColorsMonet,
           ),
         );
     final side = statusSideOf(context);
@@ -1417,9 +1421,19 @@ class _DetailPageState extends State<DetailPage> {
         ],
       ),
     );
-    if (!flatStatus) return body;
+    // 两种微博展示风格都用同一层 Monet 底色，卡片模式不再退回中性页面底。
+    // 设置里关掉「微博底色跟随 Monet」后恢复中性页面底，不再额外铺层。
+    final base = SurfaceLevel.page.colorOf(
+      context.colorScheme,
+      m3: context.isM3,
+    );
+    final surface = monetColors
+        ? statusSurface(context.colorScheme, isM3: context.isM3)
+        : base;
+    // 纯黑 / 单色主题与背景图半透明模式不额外铺层，避免多实一层盖住底图。
+    if (surface == base) return body;
     return ColoredBox(
-      color: flatStatusSurface(context.colorScheme, isM3: context.isM3),
+      color: surface,
       child: body,
     );
   }

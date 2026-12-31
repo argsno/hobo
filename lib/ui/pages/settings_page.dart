@@ -569,7 +569,6 @@ String _interactionSummary(Settings settings) {
     if (settings.confirmLike) '点赞确认',
     if (settings.favoriteSync) '收藏同步',
     if (settings.clipboardDetect) '剪贴板检测',
-    if (settings.profileTabAvatar) '底栏头像',
   ];
   return items.isEmpty ? '默认快捷操作与本地关注账号' : items.join(' · ');
 }

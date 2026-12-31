@@ -587,12 +587,28 @@ class _ComposePageState extends State<ComposePage>
                 : const GlyphIcon(HoboGlyphs.send, size: 22),
           ),
         ],
-        body: Column(
+        body: Stack(
           children: [
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 16),
-                children: [
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: _emojiCurve,
+                builder: (context, _) {
+                  final emojiTotal =
+                      emojiPanelHeight(240, bottomPad) + bottomPad;
+                  final bottomBarReserve =
+                      58.0 +
+                      (_showEmoji ? 0.0 : bottomPad) +
+                      (_trigger != null ? 46.0 : 0.0) +
+                      _emojiCurve.value * emojiTotal +
+                      16.0;
+                  return ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      pageTopInset(context),
+                      16,
+                      bottomBarReserve,
+                    ),
+                    children: [
                   HoboCard(
                     padding: const EdgeInsets.all(14),
                     child: Column(
@@ -815,114 +831,153 @@ class _ComposePageState extends State<ComposePage>
                           ),
                     ),
                   ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
-            if (_trigger != null)
-              Container(
-                width: double.infinity,
-                color: SurfaceLevel.card.colorOf(scheme),
-                padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-                child: InlineSuggestionStrip(
-                  trigger: _trigger!,
-                  onPick: (insert) =>
-                      replaceTriggerRange(_text, _trigger!, insert),
-                ),
-              ),
-            Container(
-              color: SurfaceLevel.card.colorOf(scheme),
-              padding: EdgeInsets.fromLTRB(
-                8,
-                4,
-                12,
-                _showEmoji ? 4 : bottomPad + 6,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: HoboBlurBar(
+                isBottomBar: true,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_trigger != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                        child: InlineSuggestionStrip(
+                          trigger: _trigger!,
+                          onPick: (insert) =>
+                              replaceTriggerRange(_text, _trigger!, insert),
+                        ),
+                      ),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        8,
+                        4,
+                        12,
+                        _showEmoji ? 4 : bottomPad + 6,
+                      ),
                       child: Row(
                         children: [
-                          IconButton(
-                            onPressed: _pickImages,
-                            tooltip: '添加图片',
-                            icon: const GlyphIcon(HoboGlyphs.image, size: 22),
-                          ),
-                          IconButton(
-                            onPressed: () => unawaited(_pickVideo()),
-                            tooltip: '添加视频（分片上传）',
-                            icon: const GlyphIcon(HoboGlyphs.play, size: 20),
-                          ),
-                          IconButton(
-                            onPressed: () => unawaited(_pickPoi()),
-                            tooltip: '添加位置',
-                            icon: const GlyphIcon(HoboGlyphs.explore, size: 20),
-                          ),
-                          IconButton(
-                            onPressed: () => unawaited(_openVoteCreator()),
-                            tooltip: '发起投票',
-                            icon: const GlyphIcon(HoboGlyphs.vote, size: 20),
-                          ),
-                          IconButton(
-                            onPressed: () => unawaited(_pickScheduleTime()),
-                            tooltip: '定时发博',
-                            icon: const GlyphIcon(HoboGlyphs.clock, size: 20),
-                          ),
-                          IconButton(
-                            onPressed: () =>
-                                unawaited(_pickCommentPermission()),
-                            tooltip: '评论权限',
-                            icon: const GlyphIcon(HoboGlyphs.lock, size: 19),
-                          ),
-                          IconButton(
-                            onPressed: () => _setEmoji(!_showEmoji),
-                            tooltip: _showEmoji ? '键盘' : '表情',
-                            icon: GlyphIcon(
-                              _showEmoji
-                                  ? HoboGlyphs.keyboard
-                                  : HoboGlyphs.emoji,
-                              size: 22,
-                              color: _showEmoji
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  IconButton(
+                                    onPressed: _pickImages,
+                                    tooltip: '添加图片',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.image,
+                                      size: 22,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => unawaited(_pickVideo()),
+                                    tooltip: '添加视频（分片上传）',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.play,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => unawaited(_pickPoi()),
+                                    tooltip: '添加位置',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.explore,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () =>
+                                        unawaited(_openVoteCreator()),
+                                    tooltip: '发起投票',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.vote,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () =>
+                                        unawaited(_pickScheduleTime()),
+                                    tooltip: '定时发博',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.clock,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () =>
+                                        unawaited(_pickCommentPermission()),
+                                    tooltip: '评论权限',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.lock,
+                                      size: 19,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => _setEmoji(!_showEmoji),
+                                    tooltip: _showEmoji ? '键盘' : '表情',
+                                    icon: GlyphIcon(
+                                      _showEmoji
+                                          ? HoboGlyphs.keyboard
+                                          : HoboGlyphs.emoji,
+                                      size: 22,
+                                      color: _showEmoji
+                                          ? scheme.primary
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: _pickMention,
+                                    tooltip: '提及用户',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.at,
+                                      size: 21,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: _pickTopic,
+                                    tooltip: '插入话题',
+                                    icon: const GlyphIcon(
+                                      HoboGlyphs.hash,
+                                      size: 21,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          IconButton(
-                            onPressed: _pickMention,
-                            tooltip: '提及用户',
-                            icon: const GlyphIcon(HoboGlyphs.at, size: 21),
-                          ),
-                          IconButton(
-                            onPressed: _pickTopic,
-                            tooltip: '插入话题',
-                            icon: const GlyphIcon(HoboGlyphs.hash, size: 21),
+                          const SizedBox(width: 8),
+                          Text(
+                            _originalImage ? '原图上传' : '高清压缩',
+                            style: AppTextStyle.caption2
+                                .of(context)
+                                .copyWith(
+                                  color: _originalImage
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _originalImage ? '原图上传' : '高清压缩',
-                    style: AppTextStyle.caption2
-                        .of(context)
-                        .copyWith(
-                          color: _originalImage
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                  ),
-                ],
-              ),
-            ),
-            SizeTransition(
-              sizeFactor: _emojiCurve,
-              alignment: Alignment.topCenter,
-              child: WeiboEmojiPanel(
-                height: emojiPanelHeight(240, bottomPad),
-                bottomPadding: bottomPad,
-                onSelect: (phrase) => insertTextAtCursor(_text, phrase),
+                    SizeTransition(
+                      sizeFactor: _emojiCurve,
+                      alignment: Alignment.topCenter,
+                      child: WeiboEmojiPanel(
+                        height: emojiPanelHeight(240, bottomPad),
+                        bottomPadding: bottomPad,
+                        backgroundColor: const Color(0x00000000),
+                        onSelect: (phrase) => insertTextAtCursor(_text, phrase),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

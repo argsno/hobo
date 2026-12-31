@@ -225,7 +225,19 @@ class _HoboCapsuleState<T> extends State<HoboCapsule<T>>
   HoboPagerController? get _pageController => widget.pageController;
 
   /// 当前连续页位置：绑定页面时读页面弹簧，否则读自己的位移弹簧。
-  double get _page => _pageController?.page ?? _pos.value;
+  double get _page {
+    final controller = _pageController;
+    if (controller == null) return _pos.value;
+    final raw = controller.page;
+    // 循环模式下页面滑过首尾时短暂处于虚拟页（-1 / count）：换算到离当前
+    // 选中段最近的那一圈，滑块才能跟着高亮连续落到正确的一端。
+    if (controller.loop && widget.segments.length > 1) {
+      final count = widget.segments.length;
+      final target = _selectedIndex.toDouble();
+      return raw + ((target - raw) / count).round() * count;
+    }
+    return raw;
+  }
 
   int get _selectedIndex {
     final index = widget.segments.indexWhere((s) => s.$1 == widget.value);

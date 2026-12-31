@@ -16,6 +16,7 @@ import 'package:hobo/ui/widgets/common.dart';
 import 'package:hobo/ui/widgets/feed_list.dart';
 import 'package:hobo/ui/widgets/glyphs.dart';
 import 'package:hobo/ui/widgets/status_card.dart';
+import 'package:prism_ui/hct/hct.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -29,6 +30,12 @@ Status _status(String id, String text) => Status(
   source: '',
   user: const User(id: 'u1', name: '测试用户'),
 );
+
+/// 色相环上两色的最短差值（0–180），避免 0° / 360° 回绕误判。
+double _hueGap(double a, double b) {
+  final d = (a - b).abs() % 360;
+  return d > 180 ? 360 - d : d;
+}
 
 Widget _app(Widget child) {
   return MediaQuery(
@@ -84,36 +91,41 @@ void main() {
     });
   });
 
-  group('#39 扁平主题底色', () {
-    test('浅深色都叠 primaryContainer，AMOLED 纯黑不染', () {
+  group('#39 微博主题底色', () {
+    test('保持页面明度只染主题色相，AMOLED 纯黑与单色主题不染', () {
       final light = hoboTheme(brightness: Brightness.light, accentArgb: 0).colorScheme;
       final dark = hoboTheme(brightness: Brightness.dark, accentArgb: 0).colorScheme;
-      final lightPage = SurfaceLevel.page.colorOf(light, m3: false);
-      final darkPage = SurfaceLevel.page.colorOf(dark, m3: false);
+      for (final scheme in [light, dark]) {
+        final page = SurfaceLevel.page.colorOf(scheme, m3: false);
+        final surface = statusSurface(scheme);
+        final base = Hct.fromInt(page.toARGB32());
+        final tinted = Hct.fromInt(surface.toARGB32());
+        final accent = Hct.fromInt(scheme.primary.toARGB32());
 
-      expect(
-        flatStatusSurface(light),
-        Color.alphaBlend(
-          light.primaryContainer.withValues(alpha: 0.32),
-          lightPage,
-        ),
-      );
-      expect(
-        flatStatusSurface(dark),
-        Color.alphaBlend(
-          dark.primaryContainer.withValues(alpha: 0.20),
-          darkPage,
-        ),
-      );
-      expect(flatStatusSurface(light), isNot(lightPage));
-      expect(flatStatusSurface(dark), isNot(darkPage));
+        // 色相换成主题色、彩度抬到克制的下限，但明度保持不变，不会压深整页。
+        expect(surface, isNot(page));
+        // HCT round-trip 有约 0.1 的量化误差，这里只要求不明显压深/提亮。
+        expect(tinted.tone, closeTo(base.tone, 0.25));
+        expect(tinted.chroma, greaterThanOrEqualTo(5.5));
+        expect(tinted.chroma, greaterThan(base.chroma));
+        // HCT 在低彩度处的色相有约 1° 量化误差。
+        expect(_hueGap(tinted.hue, accent.hue), lessThan(2.0));
+      }
+
+      final mono = hoboTheme(
+        brightness: Brightness.light,
+        accentArgb: 0,
+        style: ColorStyle.monochrome,
+      ).colorScheme;
+      final monoPage = SurfaceLevel.page.colorOf(mono, m3: false);
+      expect(statusSurface(mono), monoPage);
 
       final black = hoboTheme(
         brightness: Brightness.dark,
         accentArgb: 0,
         pureBlack: true,
       ).colorScheme;
-      expect(flatStatusSurface(black), const Color(0xFF000000));
+      expect(statusSurface(black), const Color(0xFF000000));
     });
   });
 
@@ -246,9 +258,11 @@ void main() {
       expect(highlight().opacity, 0);
     });
 
-    testWidgets('扁平列表用 flatStatusSurface 作底，卡片风格不染色', (tester) async {
+    testWidgets('卡片与扁平列表都用主题底色，扁平不再只靠一层高饱和容器色', (
+      tester,
+    ) async {
       _phoneView(tester);
-      final expected = flatStatusSurface(
+      final expected = statusSurface(
         hoboTheme(brightness: Brightness.light, accentArgb: 0).colorScheme,
       );
       final controller = FeedController(
@@ -262,7 +276,8 @@ void main() {
         find.byWidgetPredicate(
           (widget) => widget is ColoredBox && widget.color == expected,
         ),
-        findsNothing,
+        findsOneWidget,
+        reason: '卡片模式的列表背景同样要跟着 Monet 主题取色',
       );
 
       settings.applyStatusDisplayStyle(StatusDisplayStyle.flat);
@@ -273,6 +288,34 @@ void main() {
           (widget) => widget is ColoredBox && widget.color == expected,
         ),
         findsOneWidget,
+        reason: '扁平模式沿用同一层底色，但不再叠深色容器',
+      );
+
+      // 设置里关掉「微博底色跟随 Monet」后，卡片与扁平都恢复中性页面底。
+      final page = SurfaceLevel.page.colorOf(
+        hoboTheme(brightness: Brightness.light, accentArgb: 0).colorScheme,
+      );
+      settings.applyStatusColorsMonet(false);
+      await tester.pumpWidget(listHost(controller));
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is ColoredBox && widget.color == expected,
+        ),
+        findsNothing,
+        reason: '关闭后不再额外铺 Monet 底色',
+      );
+      expect(page, isNot(expected));
+
+      settings.applyStatusDisplayStyle(StatusDisplayStyle.card);
+      await tester.pumpWidget(listHost(controller));
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is ColoredBox && widget.color == expected,
+        ),
+        findsNothing,
+        reason: '关闭后卡片模式也保持中性页面底',
       );
     });
   });

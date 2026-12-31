@@ -71,7 +71,11 @@ class _FeedPageState extends State<FeedPage>
   bool _foldedTabsExpanded = false;
 
   /// 顶栏胶囊与信息流共用的一条弹簧。
-  late final HoboPagerController _pager = HoboPagerController(vsync: this);
+  /// 信息流的栏目左右滑首尾相接，滑过最后一栏接回第一栏。
+  late final HoboPagerController _pager = HoboPagerController(
+    vsync: this,
+    loop: true,
+  );
 
   @override
   void initState() {
@@ -692,7 +696,8 @@ class _FeedPageState extends State<FeedPage>
       :visibleSignature,
       :nearbySignature,
       :nearbyLabel,
-      :feedTabLayout
+      :feedTabLayout,
+      :topBarButtons
     ) = context.select<
       Settings,
       ({
@@ -701,6 +706,7 @@ class _FeedPageState extends State<FeedPage>
         String nearbySignature,
         String nearbyLabel,
         FeedTabLayout feedTabLayout,
+        String topBarButtons,
       })
     >(
       (s) => (
@@ -716,6 +722,8 @@ class _FeedPageState extends State<FeedPage>
             ? '当前城市：${s.nearbyPlaceName}'
             : '默认位置（上海）',
         feedTabLayout: s.feedTabLayout,
+        // 顶栏按钮配置也转成字符串签名，避免每次通知都因新 List 身份重建整棵信息流。
+        topBarButtons: s.feedTopBarButtons.map((b) => b.key).join(','),
       ),
     );
     if (_nearbySignature != null && _nearbySignature != nearbySignature) {
@@ -774,6 +782,10 @@ class _FeedPageState extends State<FeedPage>
     final topPadding = MediaQuery.paddingOf(context).top;
     final isM3 = context.isM3;
     final toolbarHeight = isM3 ? m3ToolbarHeight : _toolbarHeight;
+    final visibleTopButtons = <FeedTopBarButton>[
+      for (final key in topBarButtons.split(','))
+        ?FeedTopBarButton.fromKey(key),
+    ];
     final foldedTabs = feedTabLayout == FeedTabLayout.folded;
     if (!foldedTabs) _foldedTabsExpanded = false;
     final expandMotion = context.disableAnimations
@@ -820,46 +832,15 @@ class _FeedPageState extends State<FeedPage>
                         .copyWith(color: context.colorScheme.onSurface),
                   ),
                 if (!foldedTabs) const Spacer(),
-                PressScale(
-                  scale: 0.88,
-                  child: IconButton(
-                    onPressed: () => openSuperTopicHub(context),
-                    tooltip: '超话',
-                    icon: const GlyphIcon(HoboGlyphs.superTopic, size: 22),
+                for (final button in visibleTopButtons)
+                  PressScale(
+                    scale: 0.88,
+                    child: IconButton(
+                      onPressed: () => _onTopBarButton(context, button),
+                      tooltip: button.label,
+                      icon: GlyphIcon(_topBarButtonIcon(button), size: 22),
+                    ),
                   ),
-                ),
-                PressScale(
-                  scale: 0.88,
-                  child: IconButton(
-                    onPressed: () => openHistory(context),
-                    tooltip: '浏览历史',
-                    icon: const GlyphIcon(HoboGlyphs.clock, size: 22),
-                  ),
-                ),
-                PressScale(
-                  scale: 0.88,
-                  child: IconButton(
-                    onPressed: () => openFavorites(context),
-                    tooltip: '收藏',
-                    icon: const GlyphIcon(HoboGlyphs.star, size: 22),
-                  ),
-                ),
-                PressScale(
-                  scale: 0.88,
-                  child: IconButton(
-                    onPressed: () => openSearch(context),
-                    tooltip: '搜索',
-                    icon: const GlyphIcon(Glyphs.search, size: 22),
-                  ),
-                ),
-                PressScale(
-                  scale: 0.88,
-                  child: IconButton(
-                    onPressed: () => openSettings(context),
-                    tooltip: '设置',
-                    icon: const GlyphIcon(HoboGlyphs.wrench, size: 22),
-                  ),
-                ),
                 const SizedBox(width: 6),
               ],
             ),
@@ -998,6 +979,32 @@ class _FeedPageState extends State<FeedPage>
     );
   }
 
+  /// 首页顶栏固定按钮的图标：与按钮枚举一一对应。
+  Glyph _topBarButtonIcon(FeedTopBarButton button) => switch (button) {
+    FeedTopBarButton.superTopic => HoboGlyphs.superTopic,
+    FeedTopBarButton.history => HoboGlyphs.clock,
+    FeedTopBarButton.favorites => HoboGlyphs.star,
+    FeedTopBarButton.search => Glyphs.search,
+    FeedTopBarButton.settings => HoboGlyphs.wrench,
+  };
+
+  /// 首页顶栏固定按钮的点击动作。
+  void _onTopBarButton(BuildContext context, FeedTopBarButton button) {
+    switch (button) {
+      case FeedTopBarButton.superTopic:
+        openSuperTopicHub(context);
+      case FeedTopBarButton.history:
+        openHistory(context);
+      case FeedTopBarButton.favorites:
+        openFavorites(context);
+      case FeedTopBarButton.search:
+        // 顶栏搜索直达搜索框，不再先展示热搜 / 推荐博文胶囊页。
+        openSearch(context, expand: true);
+      case FeedTopBarButton.settings:
+        openSettings(context);
+    }
+  }
+
   Widget _tabPage(
     FeedTabSelection tab, {
     required double headerHeight,
@@ -1115,8 +1122,10 @@ class _FeedPageState extends State<FeedPage>
   }
 }
 
-/// 折叠模式下的顶栏栏目指示器：显示「当前栏目（高亮）+ 下一个栏目」两个胶囊，
-/// 点下一个胶囊直接切换；右侧小箭头展开/收起全部栏目（顶栏下方原地展开）。
+/// 折叠模式下的顶栏栏目指示器：显示「当前栏目（高亮）+ 后面能放下的栏目」，
+/// 点后面的胶囊直接切换；右侧小箭头展开/收起全部栏目（顶栏下方原地展开）。
+/// 顶栏有空位（宽屏、隐藏了部分顶栏按钮、字号较小时）会继续补入后续栏目，
+/// 不再固定只显示两个；空间不足时仍至少保留当前 + 下一个，由 FittedBox 缩小。
 /// 栏目顺序与「微博页栏目」的选择、排序、关注分组完全一致（同一份 `_tabsFor()`）。
 class _FeedTabSwitcher extends StatefulWidget {
   const _FeedTabSwitcher({
@@ -1140,6 +1149,12 @@ class _FeedTabSwitcher extends StatefulWidget {
 }
 
 class _FeedTabSwitcherState extends State<_FeedTabSwitcher> {
+  /// 展开 / 收起箭头的宽度（PressSurface minWidth 24）与它左侧的间距。
+  static const double _expandWidth = 24;
+  static const double _expandGap = 2;
+  static const double _capsuleGap = 4;
+  static const double _capsulePadding = 20;
+
   /// 胶囊窗口的切换方向：true 表示切到后一个栏目（新胶囊从右侧滑入）。
   bool _forward = true;
   late int _lastIndex;
@@ -1165,20 +1180,53 @@ class _FeedTabSwitcherState extends State<_FeedTabSwitcher> {
     _lastIndex = index;
   }
 
+  /// 单个胶囊在未缩放时需要的宽度：文字宽 + 左右内边距。
+  double _capsuleWidth(BuildContext context, String label, {required bool selected}) {
+    final style = AppTextStyle.subheadline.of(context).copyWith(
+      fontSize: 13,
+      height: 1.2,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: style),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width.ceilToDouble() + _capsulePadding;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tabs = widget.tabs;
     final index = _index;
-    final next = tabs.length > 1 && index >= 0
-        ? tabs[(index + 1) % tabs.length]
-        : null;
     final motion = context.disableAnimations
         ? Duration.zero
         : const Duration(milliseconds: 240);
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 窄屏放不下两个胶囊时只保留当前胶囊；右侧五个图标仍保持原尺寸与间距。
-        final showNext = next != null && constraints.maxWidth >= 94;
+        // 先按原有规则确定最少显示几个：窄屏放不下两个时只保留当前胶囊。
+        // 之后在剩余宽度里继续补入后续栏目，直到放不下为止。
+        final available = constraints.maxWidth - _expandWidth - _expandGap;
+        final minimum = tabs.length > 1 && constraints.maxWidth >= 94 ? 2 : 1;
+        final visible = <FeedTabSelection>[];
+        if (index >= 0) {
+          var used = 0.0;
+          for (var step = 0; step < tabs.length; step++) {
+            final tab = tabs[(index + step) % tabs.length];
+            final width = _capsuleWidth(
+              context,
+              tab.label,
+              selected: step == 0,
+            );
+            final gap = step == 0 ? 0.0 : _capsuleGap;
+            if (step >= minimum && used + gap + width > available) break;
+            visible.add(tab);
+            used += gap + width;
+          }
+        }
         final pair = AnimatedSwitcher(
           duration: motion,
           switchInCurve: Curves.easeOutCubic,
@@ -1194,23 +1242,23 @@ class _FeedTabSwitcherState extends State<_FeedTabSwitcher> {
           ),
           child: Row(
             key: ValueKey(
-              '${widget.selected.key}|${showNext ? next.key : ''}',
+              '${widget.selected.key}|${visible.map((t) => t.key).join(',')}',
             ),
             mainAxisSize: MainAxisSize.min,
             children: [
-              _FeedTabCapsule(
-                key: const ValueKey('feed-tab-current'),
-                label: widget.selected.label,
-                selected: true,
-                onTap: widget.onReselected,
-              ),
-              if (showNext) ...[
-                const SizedBox(width: 4),
+              for (var i = 0; i < visible.length; i++) ...[
+                if (i > 0) const SizedBox(width: _capsuleGap),
                 _FeedTabCapsule(
-                  key: const ValueKey('feed-tab-next'),
-                  label: next.label,
-                  selected: false,
-                  onTap: () => widget.onSelect(next),
+                  key: ValueKey(
+                    i == 0
+                        ? 'feed-tab-current'
+                        : (i == 1 ? 'feed-tab-next' : 'feed-tab-next-$i'),
+                  ),
+                  label: visible[i].label,
+                  selected: i == 0,
+                  onTap: i == 0
+                      ? widget.onReselected
+                      : () => widget.onSelect(visible[i]),
                 ),
               ],
             ],
@@ -1226,7 +1274,7 @@ class _FeedTabSwitcherState extends State<_FeedTabSwitcher> {
                 child: pair,
               ),
             ),
-            const SizedBox(width: 2),
+            const SizedBox(width: _expandGap),
             Semantics(
               button: true,
               label: widget.expanded ? '收起全部栏目' : '展开全部栏目',

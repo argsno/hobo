@@ -40,7 +40,7 @@ Finder _fallbackOf(Finder fab) =>
 
 void main() {
   group('HoboGlassFab 液态玻璃', () {
-    testWidgets('56dp 玻璃面板：primary@0.46 为底、onPrimary 内容、28dp 圆角、按下高亮', (
+    testWidgets('Prism 磨砂 + 标准档：使用高不透明度强磨砂玻璃态（primary@0.82, blur 15.6）', (
       tester,
     ) async {
       var taps = 0;
@@ -63,7 +63,11 @@ void main() {
       expect(_fallbackOf(fab), findsNothing);
       final scheme = tester.element(fab).colorScheme;
       final pane = tester.widget<LiquidGlass>(glass);
-      expect(pane.style.tint, scheme.primary.withValues(alpha: 0.46));
+      expect(
+        pane.style.tint,
+        scheme.primary.withValues(alpha: HoboGlassFab.standardFrostAlpha),
+      );
+      expect(pane.style.blur, closeTo(HoboGlassFab.standardFrostBlur, 0.01));
       expect(pane.borderRadius, BorderRadius.circular(28));
       expect(pane.pressed, isFalse);
       final rect = tester.getRect(glass);
@@ -88,6 +92,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(longPresses, 1);
       expect(taps, 1);
+    });
+
+    testWidgets('Prism 超高档：启用低模糊通透液态玻璃（primary@0.46, blur 2.5）', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          HoboGlassFab(
+            tooltip: '评论',
+            onPressed: () {},
+            icon: const GlyphIcon(Glyphs.edit),
+          ),
+          glass: LiquidGlassQuality.ultra,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fab = find.byType(HoboGlassFab);
+      final glass = _glassOf(fab);
+      expect(glass, findsOneWidget);
+      final scheme = tester.element(fab).colorScheme;
+      final pane = tester.widget<LiquidGlass>(glass);
+      expect(
+        pane.style.tint,
+        scheme.primary.withValues(alpha: HoboGlassFab.clearTintAlpha),
+      );
+      expect(pane.style.blur, closeTo(2.5, 0.01));
     });
 
     testWidgets('带文案的玻璃 FAB 保留展开/收起能力', (tester) async {

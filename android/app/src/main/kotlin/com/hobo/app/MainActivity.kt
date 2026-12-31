@@ -17,6 +17,7 @@ import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaCodecList
 import android.media.MediaMetadataRetriever
 import java.io.ByteArrayOutputStream
 import android.net.ConnectivityManager
@@ -35,6 +36,7 @@ import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.renderer.FlutterRenderer
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.Locale
@@ -68,6 +70,24 @@ class MainActivity : FlutterActivity() {
     private var pendingLaunchAction: Map<String, String>? = null
     private var initialIntentConsumed = false
     private val storageRequestCode = 0x4d44
+
+    // 麒麟 SoC 的 OMX.hisi AVC 解码器要的输出缓冲比 Flutter 默认 ImageReader 纹理面能给的多
+    // （setBufferCount 返回 EINVAL），ExoPlayer 初始化就失败：`MediaCodecVideoRenderer error
+    // ... format_supported=YES`（flutter#166481 / #188560）。引擎只对 API <= 29 的 HUAWEI
+    // 自动回退，这里在视频控制器初始化期间临时改走 SurfaceTexture，见 Dart 侧
+    // VideoDeviceControl.withGlVideoTexture；它一结束就把开关关回去，别波及平台视图。
+    private val needsGlTextureForVideo: Boolean by lazy {
+        Build.VERSION.SDK_INT > Build.VERSION_CODES.Q && hasHiSiliconAvcDecoder
+    }
+
+    private val hasHiSiliconAvcDecoder: Boolean by lazy {
+        runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+                codec.name.contains("hisi", ignoreCase = true) &&
+                    codec.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
+            }
+        }.getOrDefault(false)
+    }
 
     // ColorOS / HyperOS / OriginOS 等国产 ROM 默认可能不派发 onBackStarted /
     // onBackProgressed；在未确认原生可用时，仅在「可返回且开启手势」时对左右
@@ -334,6 +354,12 @@ class MainActivity : FlutterActivity() {
                         "setBackgroundAudio" -> {
                             val enabled = call.argument<Boolean>("enabled") ?: false
                             configureBackgroundAudio(enabled)
+                            result.success(null)
+                        }
+                        "setGlVideoTexture" -> {
+                            val enabled = call.argument<Boolean>("enabled") ?: false
+                            FlutterRenderer.debugForceSurfaceProducerGlTextures =
+                                enabled && needsGlTextureForVideo
                             result.success(null)
                         }
                         "captureFrame" -> {

@@ -281,52 +281,64 @@ class _AtMeTabState extends State<_AtMeTab> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    // 小胶囊固定在顶上，两个列表在它下面滚动。
+    final appBarBottom = context.appBarInset;
+    const subBarHeight = 52.0;
+    final listTop = appBarBottom + subBarHeight + 4;
+    // 小胶囊浮在顶栏正下方，两个列表从两层玻璃栏底下穿过。
     final listPadding = EdgeInsets.fromLTRB(
       16,
-      8,
+      listTop,
       16,
       pageBottomInset(context),
     );
-    return Column(
+    return Stack(
       children: [
-        SizedBox(height: pageTopInset(context) - 4),
-        // 胶囊自己有 44 的高度，别再套 SizedBox 去压扁它。
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SizedBox(
-            width: 140,
-            child: HoboCapsule<int>(
-              value: _sub,
-              onChanged: _selectSub,
-              pageController: _pager,
-              segments: const [(0, '微博'), (1, '评论')],
-            ),
-          ),
-        ),
-        Expanded(
+        Positioned.fill(
           child: HoboPager(
             controller: _pager,
             index: _sub,
             onIndexChanged: _selectSub,
             onNeedsPage: _mount,
             children: [
-              _statusTab(listPadding),
+              _statusTab(listPadding, listTop),
               _mounted.contains(1)
-                  ? _commentTab(listPadding)
+                  ? _commentTab(listPadding, listTop)
                   : const SizedBox.shrink(),
             ],
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: appBarBottom,
+          child: HoboBlurBar(
+            scrolledUnder: true,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Center(
+                // 胶囊自己有 44 的高度，别再套 SizedBox 去压扁它。
+                child: SizedBox(
+                  width: 140,
+                  child: HoboCapsule<int>(
+                    value: _sub,
+                    onChanged: _selectSub,
+                    pageController: _pager,
+                    segments: const [(0, '微博'), (1, '评论')],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _statusTab(EdgeInsets padding) {
+  Widget _statusTab(EdgeInsets padding, double refreshInset) {
     return StatusList(
       controller: _controller(),
       padding: padding,
-      refreshInset: 8,
+      refreshInset: refreshInset,
       emptyTitle: '还没有人 @ 你',
       emptyMessage: '别人在微博或评论里 @ 你时会出现在这里',
       onOpenStatus: (status) => openStatus(context, status),
@@ -340,14 +352,14 @@ class _AtMeTabState extends State<_AtMeTab> with TickerProviderStateMixin {
     );
   }
 
-  Widget _commentTab(EdgeInsets padding) {
+  Widget _commentTab(EdgeInsets padding, double refreshInset) {
     return NoticeList<Comment>(
       reload: widget.reload,
       loader: (page, {required force}) =>
           context.read<Repo>().atComments(page, force: force),
       keyOf: (comment) => comment.id,
       padding: padding,
-      refreshInset: 8,
+      refreshInset: refreshInset,
       emptyTitle: '还没有人 @ 你',
       emptyMessage: '别人在评论里 @ 你时会出现在这里',
       itemBuilder: (context, comment) => NoticeCard(

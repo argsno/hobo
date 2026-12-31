@@ -705,6 +705,7 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
     _expandedHeight = metrics.expandedHeight;
 
     final isM3 = context.isM3;
+    final usePrismGlass = !isM3 && LiquidGlassScope.of(context);
     final sheetSurfaceColor = isM3
         ? scheme.surfaceContainerLow
         : (isDark
@@ -860,6 +861,43 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
                                     elevation: 3,
                                     enableSheen: false,
                                     animate: false,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: _overshootSkirt,
+                                      ),
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Opacity(
+                                          opacity: contentOpacity,
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ]
+                            : usePrismGlass
+                            ? [
+                                // Prism 弹出窗口玻璃材质（与 AlertDialog 同源），
+                                // 单层延伸至过冲裙边避免回弹露缝。
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  bottom: -_overshootSkirt,
+                                  child: LiquidGlass(
+                                    key: const ValueKey('hobo-half-sheet-card'),
+                                    style: LiquidGlassStyle.alert(scheme),
+                                    borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(topCorner),
+                                    ),
+                                    shadows: [
+                                      BoxShadow(
+                                        color: shadowColor,
+                                        blurRadius: 28,
+                                        offset: const Offset(0, -4),
+                                      ),
+                                    ],
                                     child: Padding(
                                       padding: const EdgeInsets.only(
                                         bottom: _overshootSkirt,

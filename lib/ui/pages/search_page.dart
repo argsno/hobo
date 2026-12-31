@@ -32,10 +32,18 @@ enum _DiscoverTab { hot, posts }
 
 /// 发现页：搜索、热搜榜、搜索历史。
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, this.initialQuery = '', this.showBack = true});
+  const SearchPage({
+    super.key,
+    this.initialQuery = '',
+    this.showBack = true,
+    this.expandSearch = false,
+  });
 
   final String initialQuery;
   final bool showBack;
+
+  /// 打开即展开并聚焦搜索框（顶栏搜索按钮直达搜索框，不先展示热搜 / 推荐博文胶囊）。
+  final bool expandSearch;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -110,7 +118,8 @@ class _SearchPageState extends State<SearchPage>
   @override
   void initState() {
     super.initState();
-    _searchOpen = widget.initialQuery.trim().isNotEmpty;
+    _searchOpen =
+        widget.initialQuery.trim().isNotEmpty || widget.expandSearch;
     _searchAnim =
         AnimationController(
             vsync: this,
@@ -120,6 +129,11 @@ class _SearchPageState extends State<SearchPage>
           ..addStatusListener(_onSearchAnimStatus);
     WidgetsBinding.instance.addObserver(this);
     _draft = widget.initialQuery.trim();
+    // 带着关键词直接进搜索结果时还没有请求热搜；留待清空 / 返回时再补拉。
+    if (widget.initialQuery.trim().isNotEmpty) _loadingHot = false;
+    if (widget.expandSearch && widget.initialQuery.trim().isEmpty) {
+      _focusAfterExpand = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(context.read<Repo>().warmFollowedUsers());
@@ -128,6 +142,10 @@ class _SearchPageState extends State<SearchPage>
       } else {
         _loadHot();
         _ensureDiscoverFeed(_discoverChannel);
+        if (_focusAfterExpand && _searchOpen && !_collapsing) {
+          _focusAfterExpand = false;
+          _focus.requestFocus();
+        }
       }
     });
     _input.addListener(_onInputChanged);
@@ -290,6 +308,9 @@ class _SearchPageState extends State<SearchPage>
       _suggestions = const [];
       _followedCandidates = const [];
     });
+    // 独立搜索页可能是带着关键词直接进来的：回到搜索浏览页时补拉热搜 / 推荐。
+    if (_hot.isEmpty && !_loadingHot) _loadHot();
+    if (_discoverFeeds.isEmpty) _ensureDiscoverFeed(_discoverChannel);
     _searchAnim.duration = disabled ? Duration.zero : _searchMotion;
     if (disabled) {
       _searchAnim.value = 0;
@@ -315,9 +336,20 @@ class _SearchPageState extends State<SearchPage>
     }
   }
 
-  /// 独立搜索页的返回键：还没提交关键词时先收起搜索框，已出结果则退回上一页。
+  /// 有搜索词 / 草稿时，返回与点搜索框清空按钮一致：先回到搜索浏览页；
+  /// 没有输入时再真正退回上一页（发现页则收起搜索框）。
+  bool get _hasSearchText => _query.isNotEmpty || _draft.isNotEmpty;
+
   void _handleBack() {
-    if (_searchOpen && _query.isEmpty) {
+    if (!widget.showBack) {
+      if (_searchOpen) {
+        _collapseSearch();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+      return;
+    }
+    if (_hasSearchText) {
       _collapseSearch();
       return;
     }
@@ -545,12 +577,15 @@ class _SearchPageState extends State<SearchPage>
     final searchActive = _query.isNotEmpty || _draft.isNotEmpty;
     final leading = _buildBarLeading();
     return PopScope(
-      // 发现页搜索框展开时，系统返回先收起搜索框而不是退出整个 App；
-      // 独立搜索页已提交关键词出结果时，返回仍直接退回上一页。
-      canPop: !_searchOpen || (widget.showBack && _query.isNotEmpty),
+      // 有搜索词 / 草稿时，系统返回与点搜索框清空按钮一致：先回到搜索浏览页，
+      // 而不是把整个搜索页弹回微博首页（issue #54）。没有输入时再真正返回。
+      // 发现页是底栏一级页面：搜索框展开时，返回先收起搜索框而不是退出 App。
+      canPop: widget.showBack ? !_hasSearchText : !_searchOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_searchOpen) _collapseSearch();
+        if (widget.showBack ? _hasSearchText : _searchOpen) {
+          _collapseSearch();
+        }
       },
       child: PrismScaffold(
         bar: HoboAppBar(
@@ -562,6 +597,29 @@ class _SearchPageState extends State<SearchPage>
           titleSpacing: 0,
           toolbarHeight: _toolbarHeight,
           hidden: chromeHidden && !_searchOpen && !searchActive,
+          bottom: _query.isEmpty
+              ? null
+              : PreferredSize(
+                  preferredSize: const Size.fromHeight(48),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 264),
+                        child: HoboCapsule<_SearchMode>(
+                          segments: const [
+                            (_SearchMode.feed, '综合'),
+                            (_SearchMode.users, '用户'),
+                            (_SearchMode.topics, '话题'),
+                          ],
+                          value: _mode,
+                          onChanged: _switchMode,
+                          pageController: _pager,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
         ),
         // 点内容区空白：清空输入并反向收缩（列表项、按钮自己的点击优先）。
         body: GestureDetector(
@@ -724,52 +782,30 @@ class _SearchPageState extends State<SearchPage>
     if (_query.isEmpty) {
       return _draft.isNotEmpty ? _buildCandidates() : _buildDiscover();
     }
-    return Column(
+    return HoboPager(
+      controller: _pager,
+      index: _mode.index,
+      onIndexChanged: (index) => _switchMode(_SearchMode.values[index]),
+      onNeedsPage: _mount,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, _topInset(context), 16, 8),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 264),
-              child: HoboCapsule<_SearchMode>(
-                segments: const [
-                  (_SearchMode.feed, '综合'),
-                  (_SearchMode.users, '用户'),
-                  (_SearchMode.topics, '话题'),
-                ],
-                value: _mode,
-                onChanged: _switchMode,
-                pageController: _pager,
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: HoboPager(
-            controller: _pager,
-            index: _mode.index,
-            onIndexChanged: (index) => _switchMode(_SearchMode.values[index]),
-            onNeedsPage: _mount,
-            children: [
-              for (final mode in _SearchMode.values)
-                _mounted.contains(mode)
-                    ? _resultsFor(mode)
-                    : const SizedBox.shrink(),
-            ],
-          ),
-        ),
+        for (final mode in _SearchMode.values)
+          _mounted.contains(mode)
+              ? _resultsFor(mode)
+              : const SizedBox.shrink(),
       ],
     );
   }
 
   Widget _resultsFor(_SearchMode mode) {
+    final topInset = pageTopInset(context);
     switch (mode) {
       case _SearchMode.feed:
         final feed = _feed;
         if (feed == null) return const SizedBox.shrink();
         return StatusList(
           controller: feed,
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
+          padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
+          refreshInset: topInset,
           dockInset: false,
           leading: [
             Padding(
@@ -839,7 +875,7 @@ class _SearchPageState extends State<SearchPage>
         return ListView.separated(
           padding: EdgeInsets.fromLTRB(
             16,
-            4,
+            topInset,
             16,
             pageBottomInset(context),
           ),
@@ -1763,40 +1799,39 @@ class _TopicPageState extends State<TopicPage> with TickerProviderStateMixin {
     return HoboPage(
       title: label,
       leading: const HoboBackButton(),
-      body: Column(
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(48),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: HoboCapsule<TopicChannel>(
+            segments: [for (final channel in _channels) (channel, channel.label)],
+            value: _channel,
+            onChanged: _selectChannel,
+            pageController: _pager,
+          ),
+        ),
+      ),
+      body: HoboPager(
+        controller: _pager,
+        index: _channels.indexOf(_channel),
+        onIndexChanged: (index) => _selectChannel(_channels[index]),
+        onNeedsPage: _mount,
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 8),
-            child: HoboCapsule<TopicChannel>(
-              segments: [for (final channel in _channels) (channel, channel.label)],
-              value: _channel,
-              onChanged: _selectChannel,
-              pageController: _pager,
-            ),
-          ),
-          Expanded(
-            child: HoboPager(
-              controller: _pager,
-              index: _channels.indexOf(_channel),
-              onIndexChanged: (index) => _selectChannel(_channels[index]),
-              onNeedsPage: _mount,
-              children: [
-                for (final channel in _channels)
-                  _mounted.contains(channel)
-                      ? _listFor(channel)
-                      : const SizedBox.shrink(),
-              ],
-            ),
-          ),
+          for (final channel in _channels)
+            _mounted.contains(channel)
+                ? _listFor(channel)
+                : const SizedBox.shrink(),
         ],
       ),
     );
   }
 
   Widget _listFor(TopicChannel channel) {
+    final topInset = pageTopInset(context);
     return StatusList(
       controller: _feedFor(channel),
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
+      refreshInset: topInset,
       dockInset: false,
       emptyTitle: '这个话题还没有内容',
       onOpenStatus: (status) => openStatus(context, status),

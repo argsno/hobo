@@ -101,6 +101,24 @@ class SettingsLayoutPage extends StatelessWidget {
                   onPressed: () => openDockGlassSettings(context),
                 ),
               ],
+              HoboRow(
+                title: '底栏「我」显示头像',
+                subtitle: '关闭后底栏「我」显示默认图标，不显示用户头像',
+                leading: const GlyphIcon(HoboGlyphs.person, size: 20),
+                trailing: Switch(
+                  value: settings.profileTabAvatar,
+                  onChanged: settings.applyProfileTabAvatar,
+                ),
+              ),
+              HoboRow(
+                title: '显示发帖悬浮按钮',
+                subtitle: '首页右下角显示发微博 FAB（长按打开草稿箱）',
+                leading: const GlyphIcon(HoboGlyphs.edit, size: 20),
+                trailing: Switch(
+                  value: settings.showComposeFab,
+                  onChanged: settings.applyShowComposeFab,
+                ),
+              ),
             ],
           ),
           HoboSection(

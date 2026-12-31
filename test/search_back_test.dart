@@ -137,4 +137,39 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('顶栏搜索直达：打开即展开并聚焦搜索框，不显示热搜 / 推荐博文胶囊', (
+    tester,
+  ) async {
+    await tester.pumpWidget(host(const SearchPage(expandSearch: true)));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('discover-search-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('discover-tab-capsule')), findsNothing);
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.focusNode.hasFocus, isTrue);
+  });
+
+  testWidgets('提交热搜后系统返回先回到搜索浏览页，不直接退出搜索页（#54）', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(const SearchPage(initialQuery: '测试热搜一号')),
+    );
+    await tester.pumpAndSettle();
+
+    final handled = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(handled, isTrue);
+    expect(find.byType(SearchPage), findsOneWidget, reason: '搜索页不能被直接弹掉');
+    expect(find.byKey(const ValueKey('discover-tab-capsule')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HotRankRow),
+        matching: find.text('测试热搜一号'),
+      ),
+      findsOneWidget,
+    );
+  });
 }

@@ -101,50 +101,48 @@ class _HotSearchPageState extends State<HotSearchPage> {
           icon: const GlyphIcon(HoboGlyphs.refresh, size: 18),
         ),
       ],
-      body: Column(
-        children: [
-          if (boards.isEmpty)
-            SizedBox(height: pageTopInset(context))
-          else
-            Padding(
-              padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 10),
-              child: SizedBox(
-                height: 40,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: boards.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final board = boards[index];
-                    void onPick() {
-                      if (board == _board) return;
-                      // 换榜先清空：旧榜的条目停在新胶囊下面会被当成「这榜就这些」。
-                      setState(() {
-                        _board = board;
-                        _items = const [];
-                      });
-                      unawaited(_load());
-                    }
+      bottom: boards.isEmpty
+          ? null
+          : PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: SizedBox(
+                  height: 40,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: boards.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final board = boards[index];
+                      void onPick() {
+                        if (board == _board) return;
+                        // 换榜先清空：旧榜的条目停在新胶囊下面会被当成「这榜就这些」。
+                        setState(() {
+                          _board = board;
+                          _items = const [];
+                        });
+                        unawaited(_load());
+                      }
 
-                    if (context.isM3) {
-                      return FilterChip(
+                      if (context.isM3) {
+                        return FilterChip(
+                          label: board.label,
+                          selected: board == _board,
+                          onSelected: (_) => onPick(),
+                        );
+                      }
+                      return Chip(
                         label: board.label,
                         selected: board == _board,
-                        onSelected: (_) => onPick(),
+                        onPressed: onPick,
                       );
-                    }
-                    return Chip(
-                      label: board.label,
-                      selected: board == _board,
-                      onPressed: onPick,
-                    );
-                  },
+                    },
+                  ),
                 ),
               ),
             ),
-          Expanded(child: _buildBody(context, visibleItems)),
-        ],
-      ),
+      body: _buildBody(context, visibleItems),
     );
   }
 
@@ -171,11 +169,12 @@ class _HotSearchPageState extends State<HotSearchPage> {
         icon: HoboGlyphs.trending,
       );
     }
+    final topInset = pageTopInset(context);
     return HoboRefresh(
       onRefresh: _load,
-      topInset: 6,
+      topInset: topInset,
       child: ListView(
-        padding: EdgeInsets.only(bottom: pageBottomInset(context)),
+        padding: EdgeInsets.fromLTRB(0, topInset, 0, pageBottomInset(context)),
         physics: const AlwaysScrollableScrollPhysics(
           parent: ClampingScrollPhysics(),
         ),

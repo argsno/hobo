@@ -385,6 +385,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
       :uiStyle,
       :v2WelcomeShown,
       :profileTabAvatar,
+      :showComposeFab,
       :blurEffects,
       :dockGlassStyle,
       :glassStyle,
@@ -399,6 +400,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             UiStyle uiStyle,
             bool v2WelcomeShown,
             bool profileTabAvatar,
+            bool showComposeFab,
             bool blurEffects,
             DockGlassPreset dockGlassStyle,
             NavigationDockGlassStyle glassStyle,
@@ -412,6 +414,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             uiStyle: s.uiStyle,
             v2WelcomeShown: s.v2WelcomeShown,
             profileTabAvatar: s.profileTabAvatar,
+            showComposeFab: s.showComposeFab,
             blurEffects: s.blurEffects,
             dockGlassStyle: s.dockGlassStyle,
             glassStyle: s.navigationDockGlassStyle,
@@ -437,7 +440,47 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           : const _GuestMePage(),
     ];
     final tabs = TabCrossFadeHost(index: _index, children: pages);
-    final feedFab = _index == 0
+    // 10 寸以上的平板（短边 ≥ 600dp 且够宽）把详情放右栏：左列表点一条，
+    // 右栏就地展开，来回比较不用退页面。手机形态这个分支不存在。
+    final twoPane = context.canShowTwoPane;
+    final noticeUnread = context.select<NoticeCenter, int>(
+      (c) => c.unreadCount,
+    );
+    final railLeadingActions = <SidebarAction>[
+      SidebarAction(
+        tooltip: hasSession ? '我的主页' : '登录微博',
+        label: hasSession ? '我的主页' : '登录微博',
+        glyph: HoboGlyphs.person,
+        icon: hasSession && ownAvatar.isNotEmpty
+            ? Avatar(url: ownAvatar, size: 30)
+            : null,
+        onTap: () {
+          if (hasSession) {
+            _onDockSelected(3);
+          } else {
+            openLogin(context);
+          }
+        },
+        onLongPress: hasSession
+            ? () {
+                if (!context.read<Settings>().quickSwitchAccount) return;
+                if (mounted) unawaited(_quickSwitchAccount());
+              }
+            : null,
+      ),
+      SidebarAction(
+        tooltip: '通知中心',
+        glyph: ActionGlyphs.bell,
+        badge: UnreadBadges.badgeText(noticeUnread),
+        onTap: () => openNoticeCenter(context),
+      ),
+      SidebarAction(
+        tooltip: '搜索',
+        glyph: Glyphs.search,
+        onTap: () => openSearch(context),
+      ),
+    ];
+    final rawFeedFab = _index == 0 && showComposeFab
         ? HoboGlassFab(
             tooltip: '发微博（长按打开草稿箱）',
             onPressed: () async {
@@ -453,9 +496,9 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             icon: const GlyphIcon(HoboGlyphs.edit, size: 24),
           )
         : null;
-    // 10 寸以上的平板（短边 ≥ 600dp 且够宽）把详情放右栏：左列表点一条，
-    // 右栏就地展开，来回比较不用退页面。手机形态这个分支不存在。
-    final twoPane = context.canShowTwoPane;
+    final feedFab = rawFeedFab != null && twoPane
+        ? _DetailAwareFab(pane: _detailPane, child: rawFeedFab)
+        : rawFeedFab;
     return ListenableBuilder(
       listenable: _detailPane,
       // 与 TiebaFrosted 一致：平时不抢占根返回，让 Android 播放原生返回桌面预测动画；
@@ -525,6 +568,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           onReselected: _onNavReselected,
           onDoubleTap: _onNavDoubleTap,
           onLongPress: _onNavLongPress,
+          railLeadingActions: railLeadingActions,
           // 双栏时两栏各自够窄，再把整对框进 840 的内容列只会浪费平板给的空间。
           capped: !twoPane,
           floatingActionButton: feedFab,
@@ -590,6 +634,42 @@ Widget buildShellContent({
       ),
     ),
   );
+}
+
+/// 平板双栏右栏打开详情页时隐藏右下角主壳 FAB，避免遮挡详情页底部互动按钮。
+class _DetailAwareFab extends StatelessWidget {
+  const _DetailAwareFab({required this.pane, required this.child});
+
+  final DetailPaneController pane;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return ListenableBuilder(
+      listenable: pane,
+      child: child,
+      builder: (context, fab) {
+        final hidden = pane.hasContent;
+        return IgnorePointer(
+          ignoring: hidden,
+          child: AnimatedOpacity(
+            opacity: hidden ? 0 : 1,
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            child: AnimatedScale(
+              scale: hidden ? 0.85 : 1,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              child: fab,
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// 双栏右栏还空着时的占位：告诉人点左边就行，不用找「返回」。

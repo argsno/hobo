@@ -157,6 +157,27 @@ class _InputDialogState extends State<_InputDialog> {
   }
 }
 
+/// 顶栏与折叠头共用的 Prism 液态玻璃材质计算：与底栏保持同一套风格、磨砂与折射参数。
+LiquidGlassStyle hoboBarGlassStyle(
+  ColorScheme scheme, {
+  required DockGlassPreset dockGlassStyle,
+  required double dockFrostAmount,
+  required double dockRefractionAmount,
+  required bool topBarGlassEdge,
+}) {
+  final base = dockGlassStyle == DockGlassPreset.crystal
+      ? LiquidGlassStyle.crystalBar(
+          scheme,
+          frost: dockFrostAmount,
+          refraction: dockRefractionAmount,
+          haze: 0.45,
+          hazeBlur: 12,
+        )
+      : LiquidGlassStyle.pill(scheme);
+  // 贴边栏默认不要描边：暗色下全宽玻璃的折射/斜面会在沿边拉出一条亮线。
+  return topBarGlassEdge ? base : base.withoutEdge();
+}
+
 /// 顶栏的液态玻璃壳：与底栏共用同一套档位、风格、磨砂与折射。
 ///
 /// Material 3 Expressive 下绕过液态玻璃，改走轻雾色调毛玻璃（[M3GlassSurface]）；
@@ -258,19 +279,15 @@ class HoboBlurBar extends StatelessWidget {
     if (!glassHost || !blurEffects || liquidGlass == LiquidGlassLevel.off) {
       return _HoboFrostedFallbackBar(child: child);
     }
-    final base = dockGlassStyle == DockGlassPreset.crystal
-        ? LiquidGlassStyle.crystalBar(
-            scheme,
-            frost: dockFrostAmount,
-            refraction: dockRefractionAmount,
-            haze: 0.45,
-            hazeBlur: 12,
-          )
-        : LiquidGlassStyle.pill(scheme);
-    // 顶栏贴着屏幕上沿，默认不要描边：暗色下全宽玻璃的折射/斜面会在下沿
-    // 拉出一条亮线。想看亮边可以在设置里打开。
-    final style = topBarGlassEdge ? base : base.withoutEdge();
-    // 顶栏贴住屏幕上沿，四条边都是直角：它是一条栏，不是卡片。
+    final style = hoboBarGlassStyle(
+      scheme,
+      dockGlassStyle: dockGlassStyle,
+      dockFrostAmount: dockFrostAmount,
+      dockRefractionAmount: dockRefractionAmount,
+      topBarGlassEdge: topBarGlassEdge,
+    );
+    // 顶栏/底栏贴住屏幕边缘，四条边都是直角：它是一条栏，不是卡片。
+    // 底栏阴影朝上投到正文上，顶栏朝下。
     return RepaintBoundary(
       child: LiquidGlass(
         style: style,
@@ -281,7 +298,7 @@ class HoboBlurBar extends StatelessWidget {
               alpha: scheme.brightness == Brightness.dark ? 0.22 : 0.08,
             ),
             blurRadius: 18,
-            offset: const Offset(0, 4),
+            offset: Offset(0, isBottomBar ? -4 : 4),
           ),
         ],
         child: child,
@@ -386,6 +403,7 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.title,
     this.leading,
     this.actions = const [],
+    this.bottom,
     this.titleTextStyle,
     this.toolbarHeight,
     this.titleSpacing,
@@ -396,6 +414,9 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? title;
   final Widget? leading;
   final List<Widget> actions;
+
+  /// 挂在标题栏下方的选项卡 / 筛选栏 / 搜索框，与标题栏共用一整块 [HoboBlurBar]。
+  final PreferredSizeWidget? bottom;
   final TextStyle? titleTextStyle;
   final double? toolbarHeight;
 
@@ -412,7 +433,9 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool hidden;
 
   @override
-  Size get preferredSize => Size.fromHeight(toolbarHeight ?? pageToolbarHeight);
+  Size get preferredSize => Size.fromHeight(
+    (toolbarHeight ?? pageToolbarHeight) + (bottom?.preferredSize.height ?? 0),
+  );
 
   double _resolvedHeight(BuildContext context) =>
       toolbarHeight ?? (context.isM3 ? m3ToolbarHeight : pageToolbarHeight);
@@ -423,25 +446,29 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
     final hiddenByScroll =
         hidden &&
         context.select<Settings, bool>((settings) => settings.topBarHidesOnScroll);
+    final bar = AppBar(
+      leading: leading,
+      // 有返回键时，44dp 的 leading 槽位紧挨标题；默认 76dp 槽位会把
+      // 返回按钮和标题/搜索框拉开一大截。
+      leadingWidth: leading == null ? null : 44,
+      title: title,
+      actions: actions,
+      centerTitle: centerTitle,
+      titleTextStyle: titleTextStyle,
+      toolbarHeight: _resolvedHeight(context),
+      titleSpacing: titleSpacing ?? (leading == null ? null : 4),
+      // 不裁掉自己，向上滑出的部分才不会被 ClipRect 截断。
+      clipBehavior: Clip.none,
+    );
+    final bottom = this.bottom;
     return HoboSlideHidden(
       hidden: hiddenByScroll,
       duration: disabled ? Duration.zero : const Duration(milliseconds: 220),
-      // 毛玻璃：列表滚到顶栏下面时只透出模糊的一层，和底栏是同一套观感。
+      // 毛玻璃：列表滚到顶栏（含选项卡）下面时只透出模糊的一层，和底栏是同一套观感。
       child: HoboBlurBar(
-        child: AppBar(
-          leading: leading,
-          // 有返回键时，44dp 的 leading 槽位紧挨标题；默认 76dp 槽位会把
-          // 返回按钮和标题/搜索框拉开一大截。
-          leadingWidth: leading == null ? null : 44,
-          title: title,
-          actions: actions,
-          centerTitle: centerTitle,
-          titleTextStyle: titleTextStyle,
-          toolbarHeight: _resolvedHeight(context),
-          titleSpacing: titleSpacing ?? (leading == null ? null : 4),
-          // 不裁掉自己，向上滑出的部分才不会被 ClipRect 截断。
-          clipBehavior: Clip.none,
-        ),
+        child: bottom == null
+            ? bar
+            : Column(mainAxisSize: MainAxisSize.min, children: [bar, bottom]),
       ),
     );
   }
@@ -449,9 +476,11 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 /// 液态玻璃主题下的悬浮操作按钮。
 ///
-/// Prism 开启液态玻璃时以主色半透明 [LiquidGlass] 为底，按下由玻璃自身
-/// 发光高亮；关闭液态玻璃或切到 M3 / MD Glass 时原样退回
-/// [FloatingActionButton]，保留长按、随滚动收起等既有交互。
+/// Prism 下跟随液态玻璃档位与底栏玻璃风格：
+/// - 关闭液态玻璃（或模糊总开关关闭）或切到 M3 / MD Glass 时退回实色 [FloatingActionButton]；
+/// - 「清透液态玻璃」跟随磨砂与折射滑块启用通透液态玻璃；
+/// - 「Prism 磨砂 + 超高档」启用低模糊通透液态玻璃；
+/// - 「Prism 磨砂 + 标准档」使用与底栏磨砂一致的更高不透明度、强模糊玻璃态。
 class HoboGlassFab extends StatelessWidget {
   const HoboGlassFab({
     super.key,
@@ -466,6 +495,15 @@ class HoboGlassFab extends StatelessWidget {
   static const double height = 56;
   static const double radius = 28;
 
+  /// Prism 磨砂 + 标准档的 FAB 玻璃不透明度（与 [LiquidGlassStyle.tinted] 对齐）。
+  static const double standardFrostAlpha = 0.82;
+
+  /// Prism 磨砂 + 标准档的 FAB 模糊强度（与 [LiquidGlassStyle.pill] 的 hazeBlur 对齐）。
+  static const double standardFrostBlur = 15.6;
+
+  /// 超高档 / 清透液态玻璃下的通透底色不透明度。
+  static const double clearTintAlpha = 0.46;
+
   final VoidCallback? onPressed;
   final Widget icon;
 
@@ -477,7 +515,12 @@ class HoboGlassFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final glassOn = !context.isM3 && LiquidGlassScope.of(context);
+    final prefs = _readFabGlassSettings(context);
+    final glassOn =
+        !context.isM3 &&
+        LiquidGlassScope.of(context) &&
+        prefs.blurEffects &&
+        prefs.liquidGlass != LiquidGlassLevel.off;
     if (!glassOn) {
       final label = this.label;
       if (label != null) {
@@ -504,6 +547,40 @@ class HoboGlassFab extends StatelessWidget {
       extended: extended,
       onLongPress: onLongPress,
       tooltip: tooltip,
+      dockGlassStyle: prefs.dockGlassStyle,
+      dockFrostAmount: prefs.dockFrostAmount,
+      dockRefractionAmount: prefs.dockRefractionAmount,
+    );
+  }
+}
+
+typedef _FabGlassSettings = ({
+  LiquidGlassLevel? liquidGlass,
+  bool blurEffects,
+  DockGlassPreset dockGlassStyle,
+  double dockFrostAmount,
+  double dockRefractionAmount,
+});
+
+_FabGlassSettings _readFabGlassSettings(BuildContext context) {
+  try {
+    return context.select<Settings, _FabGlassSettings>(
+      (s) => (
+        liquidGlass: s.liquidGlass,
+        blurEffects: s.blurEffects,
+        dockGlassStyle: s.dockGlassStyle,
+        dockFrostAmount: s.dockFrostAmount,
+        dockRefractionAmount: s.dockRefractionAmount,
+      ),
+    );
+  } on ProviderNotFoundException {
+    // 独立组件单测可能未挂载 Settings：仅依据 LiquidGlassScope 决定档位，风格按 Prism 磨砂默认。
+    return (
+      liquidGlass: null,
+      blurEffects: true,
+      dockGlassStyle: DockGlassPreset.prism,
+      dockFrostAmount: defaultDockFrostAmount,
+      dockRefractionAmount: defaultDockRefractionAmount,
     );
   }
 }
@@ -516,6 +593,9 @@ class _HoboGlassFabSurface extends StatefulWidget {
     this.extended = true,
     this.onLongPress,
     this.tooltip,
+    this.dockGlassStyle = DockGlassPreset.prism,
+    this.dockFrostAmount = defaultDockFrostAmount,
+    this.dockRefractionAmount = defaultDockRefractionAmount,
   });
 
   final VoidCallback? onPressed;
@@ -524,6 +604,9 @@ class _HoboGlassFabSurface extends StatefulWidget {
   final bool extended;
   final VoidCallback? onLongPress;
   final String? tooltip;
+  final DockGlassPreset dockGlassStyle;
+  final double dockFrostAmount;
+  final double dockRefractionAmount;
 
   @override
   State<_HoboGlassFabSurface> createState() => _HoboGlassFabSurfaceState();
@@ -538,16 +621,39 @@ class _HoboGlassFabSurfaceState extends State<_HoboGlassFabSurface> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
+  LiquidGlassStyle _styleOf(
+    ColorScheme scheme,
+    LiquidGlassQuality quality,
+  ) {
     final dark = scheme.brightness == Brightness.dark;
-    final radius = BorderRadius.circular(HoboGlassFab.radius);
-    final hasLabel = widget.label != null;
-    final isExtended = hasLabel && widget.extended;
-    final style = LiquidGlassStyle(
-      // 主色半透明玻璃底，内容用 onPrimary 保持与实体 FAB 相同的对比关系。
-      tint: scheme.primary.withValues(alpha: 0.46),
+    if (widget.dockGlassStyle == DockGlassPreset.crystal) {
+      final f = widget.dockFrostAmount.isFinite
+          ? widget.dockFrostAmount.clamp(0.0, 1.0)
+          : 0.0;
+      final r = widget.dockRefractionAmount.isFinite
+          ? widget.dockRefractionAmount.clamp(0.0, 1.0)
+          : 0.0;
+      return LiquidGlassStyle(
+        tint: scheme.primary.withValues(alpha: HoboGlassFab.clearTintAlpha),
+        blur: 24 * f,
+        refraction: 40 * r,
+        bevel: 24 * r,
+        saturation: 1.12,
+        rim: 0,
+        rimWidth: 1.15,
+        deepRefraction: true,
+        diagonalRim: dark ? 0.36 : 0.56,
+      );
+    }
+    final isUltra = quality == LiquidGlassQuality.ultra;
+    return LiquidGlassStyle(
+      // Prism 标准档 + Prism 磨砂用更实磨砂玻璃，超高档用低模糊通透液态玻璃。
+      tint: scheme.primary.withValues(
+        alpha: isUltra
+            ? HoboGlassFab.clearTintAlpha
+            : HoboGlassFab.standardFrostAlpha,
+      ),
+      blur: isUltra ? 2.5 : HoboGlassFab.standardFrostBlur,
       saturation: 1.2,
       rim: dark ? 0.14 : 0.2,
       rimWidth: 1.2,
@@ -557,6 +663,16 @@ class _HoboGlassFabSurfaceState extends State<_HoboGlassFabSurface> {
       hairline: dark ? 0 : 0.34,
       hairlineSide: dark ? 0.73 : 0.5,
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(HoboGlassFab.radius);
+    final hasLabel = widget.label != null;
+    final isExtended = hasLabel && widget.extended;
+    final style = _styleOf(scheme, LiquidGlassScope.qualityOf(context));
     final duration = context.motionDuration(M3Motion.defaultSpatialDuration);
     final curve = M3Motion.springCurve(
       M3Motion.defaultSpatial,
@@ -665,6 +781,7 @@ class HoboPage extends StatelessWidget {
     this.leading,
     this.titleWidget,
     this.titleTextStyle,
+    this.bottom,
     this.foot,
     this.footActions,
     this.floatingActionButton,
@@ -679,6 +796,9 @@ class HoboPage extends StatelessWidget {
   final Widget? leading;
   final Widget? titleWidget;
   final TextStyle? titleTextStyle;
+
+  /// 挂在标题栏下方并与之共用一块 [HoboBlurBar] 的选项卡 / 搜索栏 / 筛选条。
+  final PreferredSizeWidget? bottom;
   final Widget? foot;
   final Widget? footActions;
   final Widget? floatingActionButton;
@@ -702,6 +822,7 @@ class HoboPage extends StatelessWidget {
                 .of(context, emphasized: true)
                 .copyWith(color: context.colorScheme.onSurface),
         actions: actions,
+        bottom: bottom,
         hidden: hidden,
       ),
       body: body,

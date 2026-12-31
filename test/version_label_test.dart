@@ -42,8 +42,8 @@ void main() {
     PackageInfo.setMockInitialValues(
       appName: 'Hobo',
       packageName: 'com.hobo.app',
-      version: '2.1.3',
-      buildNumber: '55',
+      version: '2.1.5',
+      buildNumber: '56',
       buildSignature: '',
     );
   });
@@ -58,13 +58,13 @@ void main() {
     final settings = Settings(await SharedPreferences.getInstance());
 
     await tester.runAsync(Updater.loadInstalledVersion);
-    expect(Updater.versionLabel, '2.1.3（build 55）');
-    expect(await Updater.currentVersion(), '2.1.3');
+    expect(Updater.versionLabel, '2.1.5（build 56）');
+    expect(await Updater.currentVersion(), '2.1.5');
 
     await tester.pumpWidget(_host(settings));
     await tester.pumpAndSettle();
 
-    expect(find.text('Hobo 2.1.3（build 55）'), findsOneWidget);
-    expect(find.textContaining('当前版本 2.1.3（build 55）'), findsOneWidget);
+    expect(find.text('Hobo 2.1.5（build 56）'), findsOneWidget);
+    expect(find.textContaining('当前版本 2.1.5（build 56）'), findsOneWidget);
   });
 }

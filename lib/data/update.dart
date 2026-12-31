@@ -112,8 +112,8 @@ abstract final class Updater {
   static const autoCheckInterval = Duration(hours: 6);
 
   /// 没有平台插件时的回退版本，与 `pubspec.yaml` 的 `version:` 保持一致。
-  static const _fallbackDisplayVersion = '2.1.3';
-  static const _fallbackBuildNumber = '55';
+  static const _fallbackDisplayVersion = '2.1.5';
+  static const _fallbackBuildNumber = '56';
   static String _displayVersion = _fallbackDisplayVersion;
   static String _buildNumber = _fallbackBuildNumber;
   static bool _installedVersionLoaded = false;

@@ -137,6 +137,30 @@ enum FeedTabLayout {
   }
 }
 
+/// 首页顶栏右侧的固定按钮（`feed_topbar_buttons`）。
+///
+/// 枚举顺序就是默认顺序；用户可在「设置 → 浏览与显示 → 顶栏固定按钮」里
+/// 勾选显隐并拖动排序，配置按 key 落盘，旧版本或未知 key 自动忽略。
+enum FeedTopBarButton {
+  superTopic('super_topic', '超话'),
+  history('history', '浏览历史'),
+  favorites('favorites', '收藏'),
+  search('search', '搜索'),
+  settings('settings', '设置');
+
+  const FeedTopBarButton(this.key, this.label);
+
+  final String key;
+  final String label;
+
+  static FeedTopBarButton? fromKey(String? key) {
+    for (final value in values) {
+      if (value.key == key) return value;
+    }
+    return null;
+  }
+}
+
 /// 微博展示风格：圆角卡片 / 无卡片扁平。
 enum StatusDisplayStyle {
   card('card', '卡片', '每条微博一张独立圆角卡片'),
@@ -463,8 +487,15 @@ class Settings extends ChangeNotifier {
   /// 顶栏栏目展示方式（`feed_tab_layout`）：平铺 / 折叠。
   FeedTabLayout _feedTabLayout = FeedTabLayout.folded;
 
+  /// 首页顶栏固定按钮的顺序与显隐（`feed_topbar_buttons`）。null 表示默认全部显示。
+  List<String>? _feedTopBarButtons;
+
   /// 微博展示风格（`status_display_style`）：卡片 / 扁平。
   StatusDisplayStyle _statusDisplayStyle = StatusDisplayStyle.card;
+
+  /// 微博列表 / 详情页的底色是否跟随主题 Monet 取色（`status_colors_monet`）。
+  /// 关掉后卡片与扁平模式都恢复原来的中性页面底色。
+  bool _statusColorsMonet = true;
   String _localFollowUid = '';
   bool _localMode = false;
   bool _nearbyCustom = false;
@@ -537,6 +568,7 @@ class Settings extends ChangeNotifier {
   bool _confirmExit = false;
   bool _quickSwitchAccount = true;
   bool _profileTabAvatar = true;
+  bool _showComposeFab = true;
   bool _clipboardDetect = false;
 
   /// 消息通知：评论 / 赞两类分别开关，另加横幅与自动检查频率。
@@ -701,6 +733,17 @@ class Settings extends ChangeNotifier {
     _feedTabLayout = FeedTabLayout.fromKey(
       _readStringOrNull('feed_tab_layout'),
     );
+    final storedTopButtons = _readStringList('feed_topbar_buttons');
+    if (storedTopButtons != null) {
+      // 只保留认识的按钮 key，去重后写入；空配置回退默认全部显示。
+      final known = {for (final b in FeedTopBarButton.values) b.key};
+      final seen = <String>{};
+      final parsed = <String>[
+        for (final key in storedTopButtons)
+          if (known.contains(key) && seen.add(key)) key,
+      ];
+      if (parsed.isNotEmpty) _feedTopBarButtons = parsed;
+    }
     // v2.1.1（build 49）把折叠顶栏改成双胶囊指示器：本次更新后首次启动统一强制为折叠，
     // 让所有用户都能看到新版顶栏；之后仍可在「设置 → 浏览 → 栏目展示方式」切回平铺。
     const forcedFoldedKey = 'feed_tab_layout_forced_folded_v49';
@@ -712,6 +755,7 @@ class Settings extends ChangeNotifier {
     _statusDisplayStyle = StatusDisplayStyle.fromKey(
       _readStringOrNull('status_display_style'),
     );
+    _statusColorsMonet = _readBool('status_colors_monet', true);
     _localFollowUid = _readString('local_follow_uid', '');
     _localMode = _readBool('local_mode', false);
     _nearbyCustom = _readBool('nearby_custom', false);
@@ -822,6 +866,7 @@ class Settings extends ChangeNotifier {
     _confirmExit = _readBool('confirm_exit', false);
     _quickSwitchAccount = _readBool('quick_switch_account', true);
     _profileTabAvatar = _readBool('profile_tab_avatar', true);
+    _showComposeFab = _readBool('show_compose_fab', true);
     _clipboardDetect = _readBool('clipboard_detect', false);
     _notifyComments = _readBool('notify_comments', true);
     _notifyLikes = _readBool('notify_likes', true);
@@ -948,9 +993,20 @@ class Settings extends ChangeNotifier {
   FeedTabLayout get feedTabLayout => _feedTabLayout;
   bool get foldedFeedTabs => _feedTabLayout == FeedTabLayout.folded;
 
+  /// 首页顶栏固定按钮：按用户保存的顺序返回当前启用的按钮；没配置过时全部显示。
+  List<FeedTopBarButton> get feedTopBarButtons {
+    final saved = _feedTopBarButtons;
+    if (saved == null) return List.unmodifiable(FeedTopBarButton.values);
+    final buttons = <FeedTopBarButton>[
+      for (final key in saved) ?FeedTopBarButton.fromKey(key),
+    ];
+    return buttons.isEmpty ? List.unmodifiable(FeedTopBarButton.values) : buttons;
+  }
+
   /// 微博展示风格：卡片 / 扁平。
   StatusDisplayStyle get statusDisplayStyle => _statusDisplayStyle;
   bool get flatStatusStyle => _statusDisplayStyle == StatusDisplayStyle.flat;
+  bool get statusColorsMonet => _statusColorsMonet;
   String get localFollowUid => _localFollowUid;
   bool get localMode => _localMode;
   bool get nearbyCustom => _nearbyCustom;
@@ -1051,6 +1107,7 @@ class Settings extends ChangeNotifier {
   bool get confirmExit => _confirmExit;
   bool get quickSwitchAccount => _quickSwitchAccount;
   bool get profileTabAvatar => _profileTabAvatar;
+  bool get showComposeFab => _showComposeFab;
   bool get clipboardDetect => _clipboardDetect;
   bool get notifyComments => _notifyComments;
   bool get notifyLikes => _notifyLikes;
@@ -1157,10 +1214,33 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 保存顶栏固定按钮的启用顺序。传空列表等同于恢复默认全部显示。
+  void applyFeedTopBarButtons(Iterable<FeedTopBarButton> buttons) {
+    final seen = <String>{};
+    final out = <String>[
+      for (final button in buttons)
+        if (seen.add(button.key)) button.key,
+    ];
+    _feedTopBarButtons = out.isEmpty ? null : out;
+    if (_feedTopBarButtons == null) {
+      _prefs.remove('feed_topbar_buttons');
+    } else {
+      _prefs.setStringList('feed_topbar_buttons', _feedTopBarButtons!);
+    }
+    notifyListeners();
+  }
+
   void applyStatusDisplayStyle(StatusDisplayStyle value) {
     if (_statusDisplayStyle == value) return;
     _statusDisplayStyle = value;
     _prefs.setString('status_display_style', value.key);
+    notifyListeners();
+  }
+
+  void applyStatusColorsMonet(bool value) {
+    if (_statusColorsMonet == value) return;
+    _statusColorsMonet = value;
+    _prefs.setBool('status_colors_monet', value);
     notifyListeners();
   }
 
@@ -1635,6 +1715,13 @@ class Settings extends ChangeNotifier {
   void applyProfileTabAvatar(bool value) {
     _profileTabAvatar = value;
     _prefs.setBool('profile_tab_avatar', value);
+    notifyListeners();
+  }
+
+  void applyShowComposeFab(bool value) {
+    if (_showComposeFab == value) return;
+    _showComposeFab = value;
+    _prefs.setBool('show_compose_fab', value);
     notifyListeners();
   }
 

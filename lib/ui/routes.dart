@@ -212,8 +212,12 @@ void openVideos(BuildContext context, List<VideoInfo> videos, {int index = 0}) {
   );
 }
 
-void openSearch(BuildContext context, {String query = ''}) {
-  pushPage(context, SearchPage(initialQuery: query));
+void openSearch(
+  BuildContext context, {
+  String query = '',
+  bool expand = false,
+}) {
+  pushPage(context, SearchPage(initialQuery: query, expandSearch: expand));
 }
 
 /// 打开完整热搜榜。选中某一条时返回它的标题，发现页拿到后直接发起搜索。
