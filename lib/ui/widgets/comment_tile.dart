@@ -115,6 +115,7 @@ class CommentTile extends StatelessWidget {
           (nested ? 6 : 6) * spacing,
         ),
         onLongPress: onLongPress,
+        quietPress: selectable,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -140,7 +141,7 @@ class CommentTile extends StatelessWidget {
         ),
       ),
     );
-    return selectable ? SelectionArea(child: card) : card;
+    return selectable ? HoboSelectionArea(child: card) : card;
   }
 
   /// 融合样式：没有卡片底，头像、昵称、正文、时间与点赞顺排，楼中楼收成一条圆角横条。
@@ -242,7 +243,7 @@ class CommentTile extends StatelessWidget {
         ),
       ),
     );
-    return selectable ? SelectionArea(child: tile) : tile;
+    return selectable ? HoboSelectionArea(child: tile) : tile;
   }
 
   Widget _avatar(BuildContext context, {double? size}) {

@@ -12,12 +12,17 @@ class SelectionArea extends StatelessWidget {
     super.key,
     this.focusNode,
     this.contextMenuBuilder = TextSelectionMenu.selectableRegion,
+    this.magnifierConfiguration,
     this.onSelectionChanged,
     required this.child,
   });
 
   final FocusNode? focusNode;
   final SelectableRegionContextMenuBuilder? contextMenuBuilder;
+
+  /// Defaults to the animated iOS-style [TextLoupe]. Pass
+  /// [TextMagnifierConfiguration.disabled] to keep selection static.
+  final TextMagnifierConfiguration? magnifierConfiguration;
   final ValueChanged<SelectedContent?>? onSelectionChanged;
   final Widget child;
 
@@ -27,7 +32,8 @@ class SelectionArea extends StatelessWidget {
       selectionControls: textSelectionControlsFor(defaultTargetPlatform),
       focusNode: focusNode,
       contextMenuBuilder: contextMenuBuilder,
-      magnifierConfiguration: textLoupeConfiguration,
+      magnifierConfiguration:
+          magnifierConfiguration ?? textLoupeConfiguration,
       onSelectionChanged: onSelectionChanged,
       child: child,
     );

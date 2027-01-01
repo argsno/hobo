@@ -996,6 +996,27 @@ double statusSideOf(BuildContext context) {
   }
 }
 
+/// 长按复制 / 文本选择区域用的选区容器：保留选区高亮与手柄，
+/// 但不弹放大镜，也不给选区菜单做缩放/淡入动画。
+final TextMagnifierConfiguration hoboSelectionMagnifierConfiguration =
+    TextMagnifierConfiguration.disabled;
+
+class HoboSelectionArea extends StatelessWidget {
+  const HoboSelectionArea({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectionArea(
+      magnifierConfiguration: hoboSelectionMagnifierConfiguration,
+      contextMenuBuilder: (context, state) =>
+          TextSelectionMenu.selectableRegion(context, state, instant: true),
+      child: child,
+    );
+  }
+}
+
 /// 卡片的圆角，和 prism 的列表卡一致。
 const hoboCardRadius = AppCorner.lg;
 
@@ -1029,14 +1050,15 @@ class HoboCard extends StatelessWidget {
   final double radius;
   final BorderSide? border;
 
-  /// 按下时整张卡缩到多小。1 表示不动。滑动列表时不缩，只有按住 / 长按才缩。
+  /// 按下时整张卡缩到多小。1 表示不动。带长按或 [quietPress] 的卡片不缩放，
+  /// 避免长按复制 / 文本选择时出现缩放动画。
   final double pressScale;
 
   /// 平板双栏里「就是右边这条」的那一张：描一圈主色细边，不抢正文的对比度。
   final bool selected;
 
   /// 关闭卡片自己的按压缩放 / 按压色块，只保留点击与长按手势。
-  /// 扁平列表由外层负责通栏长按高亮，这时卡片不能再画一层圆角按压块。
+  /// 长按复制、文本选择与扁平列表都走这个模式，长按时不再有水波纹 / 缩放 / 变色。
   final bool quietPress;
 
   @override
@@ -1066,18 +1088,21 @@ class HoboCard extends StatelessWidget {
               ? m3ReadingBorderSide(context, fill: resolvedFill)
               : BorderSide.none),
     );
+    // 长按卡片和文本选择区关闭按压视觉：手指按下到长按识别之间也无法区分
+    // 点按与长按，所以整张卡不再画水波纹 / 高亮 / 缩放，点按仍照常打开。
+    final motionless = quietPress || onLongPress != null;
     final card = PressSurface(
       fill: resolvedFill,
       shape: shape,
-      look: quietPress ? PressLook.none : PressLook.ink,
+      look: motionless ? PressLook.none : PressLook.ink,
       padding: padding,
       onPressed: onPressed,
       child: child,
     );
     // M3 模式下信息流卡片保持克制稳重，不叠加整体弹性缩放。
-    // Prism 下缩放放在按压面外面：滚动区域里只在按住 / 长按时才缩。
+    // 未关闭按压效果的可点卡片才挂 PressScale。
     final pressable = onPressed != null || onLongPress != null;
-    final scaled = !isM3 && pressable && pressScale != 1
+    final scaled = !isM3 && !motionless && pressable && pressScale != 1
         ? PressScale(scale: pressScale, child: card)
         : card;
     if (onLongPress == null) return scaled;

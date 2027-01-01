@@ -60,6 +60,7 @@ class EditMenuRoute extends PopupRoute<void> {
     required this.selection,
     required this.barrierLabel,
     this.elevated = false,
+    this.instant = false,
   }) : super(requestFocus: false);
 
   final ValueListenable<List<PopupMenuItem>> items;
@@ -68,6 +69,9 @@ class EditMenuRoute extends PopupRoute<void> {
   /// Whether the menu opens from a sheet's [ElevatedSurfaceTheme], which lies
   /// below the navigator the menu is pushed on.
   final bool elevated;
+
+  /// Opens without the scale / fade transition, for long-press selections.
+  final bool instant;
 
   @override
   final String? barrierLabel;
@@ -79,10 +83,12 @@ class EditMenuRoute extends PopupRoute<void> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 405);
+  Duration get transitionDuration =>
+      instant ? Duration.zero : const Duration(milliseconds: 405);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+  Duration get reverseTransitionDuration =>
+      instant ? Duration.zero : const Duration(milliseconds: 150);
 
   @override
   Widget buildModalBarrier() => const SizedBox.shrink();
@@ -93,7 +99,11 @@ class EditMenuRoute extends PopupRoute<void> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    final menu = _EditMenu(route: this, animation: animation);
+    final menu = _EditMenu(
+      route: this,
+      animation: animation,
+      instant: instant,
+    );
     return elevated ? ElevatedSurfaceTheme(child: menu) : menu;
   }
 
@@ -105,10 +115,15 @@ class EditMenuRoute extends PopupRoute<void> {
 }
 
 class _EditMenu extends StatefulWidget {
-  const _EditMenu({required this.route, required this.animation});
+  const _EditMenu({
+    required this.route,
+    required this.animation,
+    this.instant = false,
+  });
 
   final EditMenuRoute route;
   final Animation<double> animation;
+  final bool instant;
 
   @override
   State<_EditMenu> createState() => _EditMenuState();
@@ -118,7 +133,9 @@ class _EditMenuState extends State<_EditMenu>
     with SingleTickerProviderStateMixin {
   late final AnimationController _unfold = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 450),
+    duration: widget.instant
+        ? Duration.zero
+        : const Duration(milliseconds: 450),
   );
   late final _unfolded = CurvedAnimation(parent: _unfold, curve: _unfoldCurve);
   late final _opened = CurvedAnimation(
@@ -419,7 +436,7 @@ class _EditMenuState extends State<_EditMenu>
     return AnimatedBuilder(
       animation: Listenable.merge([_opened, _unfolded]),
       builder: (context, _) {
-        final opened = _opened.value;
+        final opened = widget.instant ? 1.0 : _opened.value;
         final unfolded = _unfolded.value;
         final width = _lerp(barWidth, cardWidth, unfolded);
         final height = _lerp(_barHeight, cardHeight, unfolded);
@@ -439,7 +456,9 @@ class _EditMenuState extends State<_EditMenu>
                 scale: scale,
                 alignment: below ? Alignment.topCenter : Alignment.bottomCenter,
                 child: LiquidGlassFade(
-                  opacity: _opened,
+                  opacity: widget.instant
+                      ? const AlwaysStoppedAnimation<double>(1)
+                      : _opened,
                   child: _buildPane(
                     context,
                     _lerp(_barHeight / 2, _cardCorner, unfolded),

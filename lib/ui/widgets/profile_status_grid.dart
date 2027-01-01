@@ -105,6 +105,7 @@ class _StatusTile extends StatelessWidget {
       padding: EdgeInsets.zero,
       onPressed: onTap,
       onLongPress: onLongPress,
+      quietPress: selectable,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -189,7 +190,7 @@ class _StatusTile extends StatelessWidget {
         ],
       ),
     );
-    return selectable ? SelectionArea(child: card) : card;
+    return selectable ? HoboSelectionArea(child: card) : card;
   }
 }
 

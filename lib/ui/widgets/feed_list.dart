@@ -769,7 +769,7 @@ class StatusList extends StatefulWidget {
 
   /// 点视频封面：`(这条微博的全部视频, 当前第几个)`，多视频微博靠它从任意一段进播放页。
   final void Function(List<VideoInfo> videos, int index)? onOpenVideo;
-  /// 长按一条微博：可以返回一个 Future，列表会保持通栏高亮直到动作面板关闭。
+  /// 长按一条微博：可以返回一个 Future（动作面板关闭后完成）。
   final FutureOr<void> Function(Status)? onLongPressStatus;
   final ValueChanged<Status>? onEditHistory;
   final ValueChanged<ArticleCardInfo>? onOpenArticle;
@@ -808,14 +808,6 @@ class StatusListState extends State<StatusList> {
   bool _loadMoreQueued = false;
   final Set<String> _expandedCollapsedIds = {};
   List<Status> _lastVisibleItems = const [];
-
-  /// 扁平列表的长按高亮：按下约 120ms 才亮，滑动超过 10px 立刻取消。
-  Timer? _pressDelay;
-  int? _pressPointer;
-  Offset? _pressOrigin;
-  String? _pressCandidateId;
-  String? _highlightedStatusId;
-  bool _keepPressForActions = false;
 
   ScrollController get _scroll =>
       widget.scrollController ?? (_ownedScroll ??= ScrollController());
@@ -881,92 +873,15 @@ class StatusListState extends State<StatusList> {
 
   @override
   void dispose() {
-    _pressDelay?.cancel();
     widget.controller.removeListener(_onChanged);
     _ownedScroll?.dispose();
     super.dispose();
   }
 
-  void _cancelPressHighlight() {
-    _pressDelay?.cancel();
-    _pressDelay = null;
-    _pressPointer = null;
-    _pressOrigin = null;
-    _pressCandidateId = null;
-    if (_highlightedStatusId == null) return;
-    setState(() => _highlightedStatusId = null);
-  }
-
-  void _onPressDown(Status status, PointerDownEvent event) {
-    if (_pressPointer != null) return;
-    _pressPointer = event.pointer;
-    _pressOrigin = event.position;
-    _pressCandidateId = status.id;
-    _pressDelay?.cancel();
-    _pressDelay = Timer(const Duration(milliseconds: 120), () {
-      _pressDelay = null;
-      if (!mounted ||
-          _pressPointer != event.pointer ||
-          _pressCandidateId != status.id) {
-        return;
-      }
-      setState(() => _highlightedStatusId = status.id);
-    });
-  }
-
-  void _onPressMove(PointerMoveEvent event) {
-    if (event.pointer != _pressPointer || _keepPressForActions) return;
-    final origin = _pressOrigin;
-    if (origin != null && (event.position - origin).distance > 10) {
-      _cancelPressHighlight();
-    }
-  }
-
-  void _onPressUp(PointerUpEvent event) {
-    if (event.pointer != _pressPointer) return;
-    _pressDelay?.cancel();
-    _pressDelay = null;
-    _pressPointer = null;
-    _pressOrigin = null;
-    _pressCandidateId = null;
-    if (_keepPressForActions) return;
-    if (_highlightedStatusId != null) {
-      setState(() => _highlightedStatusId = null);
-    }
-  }
-
-  void _onPressCancel(PointerCancelEvent event) {
-    if (event.pointer != _pressPointer) return;
-    _pressDelay?.cancel();
-    _pressDelay = null;
-    _pressPointer = null;
-    _pressOrigin = null;
-    _pressCandidateId = null;
-    if (_keepPressForActions) return;
-    if (_highlightedStatusId != null) {
-      setState(() => _highlightedStatusId = null);
-    }
-  }
-
-  /// 动作面板打开期间保持高亮，回调的 Future 结束后才收起。
   Future<void> _openStatusActions(Status status) async {
     final callback = widget.onLongPressStatus;
     if (callback == null) return;
-    _pressDelay?.cancel();
-    _pressDelay = null;
-    _keepPressForActions = true;
-    if (mounted) setState(() => _highlightedStatusId = status.id);
-    try {
-      await Future<void>.sync(() => callback(status));
-    } finally {
-      _keepPressForActions = false;
-      _pressPointer = null;
-      _pressOrigin = null;
-      _pressCandidateId = null;
-      if (mounted && _highlightedStatusId == status.id) {
-        setState(() => _highlightedStatusId = null);
-      }
-    }
+    await Future<void>.sync(() => callback(status));
   }
 
   void _onChanged() {
@@ -1085,7 +1000,6 @@ class StatusListState extends State<StatusList> {
               matcher,
               evalMap,
               flat,
-              side,
               allowLongPressCopy,
             )
           : visibleItems.isEmpty
@@ -1098,7 +1012,6 @@ class StatusListState extends State<StatusList> {
               matcher,
               evalMap,
               flat,
-              side,
               allowLongPressCopy,
             ),
     );
@@ -1137,7 +1050,6 @@ class StatusListState extends State<StatusList> {
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
     bool flat,
-    double side,
     bool allowLongPressCopy,
   ) {
     final header = widget.headerSliver!;
@@ -1163,7 +1075,6 @@ class StatusListState extends State<StatusList> {
                 matcher,
                 evalMap,
                 flat,
-                side,
                 allowLongPressCopy,
               ),
             ),
@@ -1190,7 +1101,6 @@ class StatusListState extends State<StatusList> {
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
     bool flat,
-    double side,
     bool allowLongPressCopy,
   ) {
     final leadingCount = widget.leading.length;
@@ -1296,66 +1206,9 @@ class StatusListState extends State<StatusList> {
             ),
         ],
     );
-    if (flat) {
-      // 扁平列表的长按高亮：Stack 结构恒定（不随按下切换 Padding ↔ Stack），
-      // 避免亮起时重建整棵子树、把正在识别长按的手势识别器销毁。
-      // 高亮层用 Stack 的负边距出血到屏幕边缘，宽度跟随正文左右边距设置。
-      final key = ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id);
-      final bleed = side;
-      final pressed = _highlightedStatusId == status.id;
-      final line = context.colorScheme.primary.withValues(alpha: 0.55);
-      final motion = context.disableAnimations
-          ? Duration.zero
-          : const Duration(milliseconds: 120);
-      return Listener(
-        key: key,
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: allowLongPress
-            ? (event) => _onPressDown(status, event)
-            : null,
-        onPointerMove: allowLongPress ? _onPressMove : null,
-        onPointerUp: allowLongPress ? _onPressUp : null,
-        onPointerCancel: allowLongPress ? _onPressCancel : null,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned(
-              left: -bleed,
-              right: -bleed,
-              // 相邻条目之间留 2dp；上一条的细分隔线在当前条目上方 2dp，
-              // 当前条目的细分隔线在上方 2dp，高亮要正好夹在两条线之间。
-              top: -2,
-              bottom: 2,
-              child: IgnorePointer(
-                child: AnimatedOpacity(
-                  key: ValueKey('flat-press-${status.id}'),
-                  opacity: pressed ? 1 : 0,
-                  duration: motion,
-                  curve: Curves.easeOutCubic,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: context.colorScheme.primary.withValues(alpha: 0.18),
-                      border: Border(
-                        top: BorderSide(color: line, width: 1),
-                        bottom: BorderSide(color: line, width: 1),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              // 扁平风格的细分隔线画在条目内部的操作栏下方，这里只补一点线后留白。
-              padding: const EdgeInsets.only(bottom: 2),
-              child: item,
-            ),
-          ],
-        ),
-      );
-    }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      // 按 id 复用 State：刷新后按位置复用会把按压态、图片、动画串到别的微博上。
+      padding: EdgeInsets.only(bottom: flat ? 2 : 10),
+      // 按 id 复用 State：刷新后按位置复用会把图片、动画串到别的微博上。
       key: ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id),
       child: item,
     );
@@ -1369,7 +1222,6 @@ class StatusListState extends State<StatusList> {
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
     bool flat,
-    double side,
     bool allowLongPressCopy,
   ) {
     return NotificationListener<ScrollNotification>(
@@ -1391,7 +1243,6 @@ class StatusListState extends State<StatusList> {
           matcher,
           evalMap,
           flat,
-          side,
           allowLongPressCopy,
         ),
       ),
