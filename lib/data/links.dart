@@ -297,6 +297,13 @@ String? weiboTopicQuery(String raw) {
   return null;
 }
 
+/// 接口截断长微博末尾的「展开 / 全文」链接地址（`statuses/extend?id=...`）。
+bool isWeiboExpandLinkUrl(String raw) {
+  final url = raw.trim().toLowerCase();
+  if (url.isEmpty) return false;
+  return url.contains('statuses/extend') || url.contains('statuses/longtext');
+}
+
 /// `http://t.cn/xxxx` 这类短链，点击时先探测目标地址再决定进哪个页面。
 bool isWeiboShortLink(String raw) {
   final trimmed = raw.trim().toLowerCase();

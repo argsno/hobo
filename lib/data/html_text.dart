@@ -253,6 +253,60 @@ String? viewImageLinkTarget(String url) {
   return trimmed;
 }
 
+/// 接口截断长微博末尾自带的展开链接文字。
+const weiboExpandLinkLabels = {'展开', '全文', '展开全文'};
+
+bool isWeiboExpandLinkText(String text) =>
+    weiboExpandLinkLabels.contains(text.trim());
+
+/// 是否接口截断长微博末尾自带的「展开 / 全文」链接。
+bool isWeiboExpandLinkSegment(WeiboLinkSegment segment) =>
+    isWeiboExpandLinkText(segment.text) && isWeiboExpandLinkUrl(segment.url);
+
+final _trailingExpandLabel = RegExp(r'(展开全文|展开|全文)\s*$');
+
+bool _isExpandAffordanceBoundary(int code) {
+  return code == 0x20 ||
+      code == 0x09 ||
+      code == 0x0A ||
+      code == 0x0D ||
+      code == 0x2026 || // …
+      code == 0x2E || // .
+      code == 0x3002 || // 。
+      code == 0xFF0C || // ，
+      code == 0x2C || // ,
+      code == 0xFF1B || // ；
+      code == 0x3B || // ;
+      code == 0xFF1A || // ：
+      code == 0x3A || // :
+      code == 0xFF01 || // ！
+      code == 0x21 || // !
+      code == 0xFF1F || // ？
+      code == 0x3F || // ?
+      code == 0x3001 || // 、
+      code == 0x29 || // )
+      code == 0xFF09 || // ）
+      code == 0x5D || // ]
+      code == 0x3011 || // 】
+      code == 0x7E || // ~
+      code == 0xFF5E; // ～
+}
+
+/// 截断长微博末尾以纯文本形式出现的「展开 / 全文」字样。
+///
+/// 只认正文末尾且前面是空白 / 标点 / 省略号的标签，避免把正文里正常出现的
+/// 「展开」二字（例如「欢迎展开」）误判成展开链接。
+({String body, String suffix}) splitTrailingExpandAffordance(String text) {
+  final match = _trailingExpandLabel.firstMatch(text);
+  if (match == null) return (body: text, suffix: '');
+  final start = match.start;
+  if (start > 0 &&
+      !_isExpandAffordanceBoundary(text.codeUnitAt(start - 1))) {
+    return (body: text, suffix: '');
+  }
+  return (body: text.substring(0, start), suffix: text.substring(start));
+}
+
 RegExp _trailingWsPattern() => RegExp(r'\s+$');
 RegExp _leadingWsPattern() => RegExp(r'^\s+');
 

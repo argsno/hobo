@@ -685,6 +685,7 @@ class _StatusBodyState extends State<_StatusBody> {
           style: widget.style,
           collapsedMaxLines: widget.collapsedMaxLines,
           collapsible: widget.collapsible,
+          highlightExpandAffordance: !widget.autoExpand && widget.isLongText,
           onLink: widget.onLink,
           onLinkSegment: widget.onLinkSegment,
         ),
@@ -713,6 +714,7 @@ class _CollapsibleWeiboText extends StatefulWidget {
     required this.style,
     required this.collapsedMaxLines,
     required this.collapsible,
+    this.highlightExpandAffordance = false,
     this.onLink,
     this.onLinkSegment,
   });
@@ -723,6 +725,7 @@ class _CollapsibleWeiboText extends StatefulWidget {
   final TextStyle style;
   final int collapsedMaxLines;
   final bool collapsible;
+  final bool highlightExpandAffordance;
   final ValueChanged<String>? onLink;
   final void Function(String url, String text)? onLinkSegment;
 
@@ -758,6 +761,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
         segments: widget.segments,
         style: widget.style,
         maxLines: 10000,
+        highlightExpandAffordance: widget.highlightExpandAffordance,
         onLink: widget.onLink,
         onLinkSegment: widget.onLinkSegment,
       );
@@ -787,6 +791,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
               segments: widget.segments,
               style: widget.style,
               maxLines: _expanded ? 10000 : widget.collapsedMaxLines,
+              highlightExpandAffordance: widget.highlightExpandAffordance,
               onLink: widget.onLink,
               onLinkSegment: widget.onLinkSegment,
             ),

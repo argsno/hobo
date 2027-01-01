@@ -50,6 +50,25 @@ String _segmentsText(List<WeiboSegment>? segments) {
       .join();
 }
 
+Color? _spanColorFor(InlineSpan root, String text) {
+  Color? found;
+  void visit(InlineSpan span, Color? inherited) {
+    if (span is! TextSpan) return;
+    final color = span.style?.color ?? inherited;
+    if (span.text == text) {
+      found = color;
+      return;
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, color);
+      if (found != null) return;
+    }
+  }
+
+  visit(root, null);
+  return found;
+}
+
 Status _longStatus({bool longText = false}) {
   final body = List.generate(
     30,
@@ -303,6 +322,92 @@ void main() {
         find.textContaining('截断版正文', findRichText: true),
         findsOneWidget,
       );
+    });
+  });
+
+  group('手动展开界面的展开链接统一蓝色', () {
+    test('只识别末尾且带边界的展开字样与 extend 链接', () {
+      final split = splitTrailingExpandAffordance('截断版正文…全文');
+      expect(split.body, '截断版正文…');
+      expect(split.suffix, '全文');
+      expect(splitTrailingExpandAffordance('欢迎展开').suffix, isEmpty);
+      expect(splitTrailingExpandAffordance('请展开全文看看').suffix, isEmpty);
+      expect(splitTrailingExpandAffordance('正文 展开').suffix, '展开');
+
+      expect(
+        isWeiboExpandLinkSegment(
+          const WeiboLinkSegment(
+            text: '展开',
+            url: 'https://m.weibo.cn/statuses/extend?id=1',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isWeiboExpandLinkSegment(
+          const WeiboLinkSegment(text: '展开', url: 'https://example.com/a'),
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('关闭自动展开时正文末尾「全文」渲染为 primary 蓝色', (tester) async {
+      settings.applyAutoExpandContent(false);
+      final status = Status.from({
+        'id': '2301',
+        'mid': '2301',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status))),
+      );
+      await tester.pumpAndSettle();
+
+      final hostContext = tester.element(find.byType(WeiboText).first);
+      final scheme = hostContext.colorScheme;
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(_spanColorFor(rich.text, '全文'), scheme.primary);
+      expect(_spanColorFor(rich.text, '截断版正文…'), scheme.onSurface);
+    });
+
+    testWidgets('正文里的「展开」二字与普通链接不被误染', (tester) async {
+      settings.applyAutoExpandContent(false);
+      final status = Status.from({
+        'id': '2302',
+        'mid': '2302',
+        'text': '欢迎展开 <a href="https://example.com/a">展开</a>…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status))),
+      );
+      await tester.pumpAndSettle();
+
+      final hostContext = tester.element(find.byType(WeiboText).first);
+      final scheme = hostContext.colorScheme;
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(_spanColorFor(rich.text, '欢迎展开 '), scheme.onSurface);
+      // 普通链接仍走 linkColor，不会被当成展开链接特判。
+      expect(_spanColorFor(rich.text, '展开'), scheme.primary);
+      expect(_spanColorFor(rich.text, '…'), scheme.onSurface);
+      expect(_spanColorFor(rich.text, '全文'), scheme.primary);
     });
   });
 
