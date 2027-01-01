@@ -327,8 +327,6 @@ void main() {
   });
 
   group('自动展开全文与自动加载图片相互独立', () {
-    const target =
-        'https://wx3.sinaimg.cn/large/005F1trVly1ij8dip16lcj30u618pkdz.jpg';
     const href =
         'https://weibo.cn/sinaurl?u=https%3A%2F%2Fwx3.sinaimg.cn%2Flarge%2F'
         '005F1trVly1ij8dip16lcj30u618pkdz.jpg';
