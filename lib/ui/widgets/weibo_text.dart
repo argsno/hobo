@@ -31,8 +31,8 @@ class WeiboText extends StatefulWidget {
   final TextStyle? style;
   final int maxLines;
 
-  /// 手动展开界面下，把接口截断长微博末尾的「展开 / 全文」字样和链接染成主色，
-  /// 与折叠容器自带的蓝色「展开全文」按钮统一。
+  /// 手动展开界面下，把接口截断长微博末尾的「展开 / 全文」字样和链接在显示层
+  /// 统一成主色「展开全文」，与折叠容器自带的蓝色「展开全文」按钮一致。
   final bool highlightExpandAffordance;
   final ValueChanged<String>? onLink;
 
@@ -115,7 +115,7 @@ class _WeiboTextState extends State<WeiboText> {
               }
               spans.add(
                 TextSpan(
-                  text: split.suffix,
+                  text: weiboExpandAffordanceDisplayText(split.suffix),
                   style: TextStyle(color: expandColor),
                 ),
               );
@@ -126,10 +126,12 @@ class _WeiboTextState extends State<WeiboText> {
         case WeiboLinkSegment(:final text, :final url, :final isSuperTopic):
           final tappable =
               widget.onLink != null || widget.onLinkSegment != null;
-          final color =
-              highlightExpandAffordance && isWeiboExpandLinkSegment(segment)
-              ? expandColor
-              : linkColor;
+          final isExpandLink =
+              highlightExpandAffordance && isWeiboExpandLinkSegment(segment);
+          final color = isExpandLink ? expandColor : linkColor;
+          final displayText = isExpandLink
+              ? weiboExpandAffordanceDisplayText(text)
+              : text;
           if (isSuperTopic) {
             final iconSize = fontSize * 0.9;
             final icon = GlyphIcon(
@@ -161,7 +163,7 @@ class _WeiboTextState extends State<WeiboText> {
           }
           spans.add(
             TextSpan(
-              text: text,
+              text: displayText,
               recognizer: recognizer,
               style: TextStyle(color: color),
             ),

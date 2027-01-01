@@ -263,6 +263,17 @@ bool isWeiboExpandLinkText(String text) =>
 bool isWeiboExpandLinkSegment(WeiboLinkSegment segment) =>
     isWeiboExpandLinkText(segment.text) && isWeiboExpandLinkUrl(segment.url);
 
+/// 展开入口统一显示的文案，与行数折叠按钮的「展开全文」保持一致。
+///
+/// 仅用于显示层：已是「展开全文」时原样返回（保留可能存在的空白），
+/// 不认识的文本也原样返回，避免把普通正文误改。
+String weiboExpandAffordanceDisplayText(String text) {
+  final trimmed = text.trim();
+  if (!weiboExpandLinkLabels.contains(trimmed)) return text;
+  if (trimmed == '展开全文') return text;
+  return '展开全文';
+}
+
 final _trailingExpandLabel = RegExp(r'(展开全文|展开|全文)\s*$');
 
 bool _isExpandAffordanceBoundary(int code) {
