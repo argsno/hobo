@@ -435,7 +435,7 @@ void main() {
     });
   });
 
-  group('手动展开界面的展开链接统一蓝色', () {
+  group('手动展开界面的展开入口统一蓝色与文案', () {
     test('只识别末尾且带边界的展开字样与 extend 链接', () {
       final split = splitTrailingExpandAffordance('截断版正文…全文');
       expect(split.body, '截断版正文…');
@@ -443,6 +443,12 @@ void main() {
       expect(splitTrailingExpandAffordance('欢迎展开').suffix, isEmpty);
       expect(splitTrailingExpandAffordance('请展开全文看看').suffix, isEmpty);
       expect(splitTrailingExpandAffordance('正文 展开').suffix, '展开');
+
+      expect(weiboExpandAffordanceDisplayText('展开'), '展开全文');
+      expect(weiboExpandAffordanceDisplayText('全文'), '展开全文');
+      expect(weiboExpandAffordanceDisplayText('展开全文'), '展开全文');
+      expect(weiboExpandAffordanceDisplayText('展开全文 '), '展开全文 ');
+      expect(weiboExpandAffordanceDisplayText('普通链接'), '普通链接');
 
       expect(
         isWeiboExpandLinkSegment(
@@ -461,7 +467,9 @@ void main() {
       );
     });
 
-    testWidgets('关闭自动展开时正文末尾「全文」渲染为 primary 蓝色', (tester) async {
+    testWidgets('关闭自动展开时正文末尾「全文」显示为蓝色「展开全文」，原数据不变', (
+      tester,
+    ) async {
       settings.applyAutoExpandText(false);
       final status = Status.from({
         'id': '2301',
@@ -485,11 +493,91 @@ void main() {
             )
             .first,
       );
-      expect(_spanColorFor(rich.text, '全文'), scheme.primary);
+      expect(rich.text.toPlainText(), '截断版正文…展开全文');
+      expect(_spanColorFor(rich.text, '展开全文'), scheme.primary);
       expect(_spanColorFor(rich.text, '截断版正文…'), scheme.onSurface);
+      // 只在显示层替换，原始正文数据保持接口返回内容。
+      expect(status.plainText, '截断版正文…全文');
     });
 
-    testWidgets('正文里的「展开」二字与普通链接不被误染', (tester) async {
+    testWidgets('末尾「展开」统一为「展开全文」，已是「展开全文」时不重复', (tester) async {
+      settings.applyAutoExpandText(false);
+      for (final entry in const {
+        '正文 展开': '正文 展开全文',
+        '正文 展开全文': '正文 展开全文',
+        '正文…全文': '正文…展开全文',
+      }.entries) {
+        final status = Status.from({
+          'id': '2303',
+          'mid': '2303',
+          'text': entry.key,
+          'isLongText': true,
+          'user': {'id': 'u1', 'screen_name': '博主'},
+        })!;
+        await tester.pumpWidget(
+          host(scrollCard(StatusCard(status: status))),
+        );
+        await tester.pumpAndSettle();
+
+        final rich = tester.widget<RichText>(
+          find
+              .descendant(
+                of: find.byType(WeiboText).first,
+                matching: find.byType(RichText),
+              )
+              .first,
+        );
+        expect(
+          rich.text.toPlainText(),
+          entry.value,
+          reason: '输入「${entry.key}」应显示为「${entry.value}」',
+        );
+      }
+    });
+
+    testWidgets('接口 extend 展开链接显示为「展开全文」，点击仍走原链接', (tester) async {
+      settings.applyAutoExpandText(false);
+      String? linked;
+      const url = 'https://m.weibo.cn/statuses/extend?id=1';
+      final status = Status.from({
+        'id': '2304',
+        'mid': '2304',
+        'text': '截断版正文…<a href="$url">展开</a>',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(
+          scrollCard(
+            StatusCard(
+              status: status,
+              showActions: false,
+              onLink: (value) => linked = value,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final hostContext = tester.element(find.byType(WeiboText).first);
+      final scheme = hostContext.colorScheme;
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(rich.text.toPlainText(), '截断版正文…展开全文');
+      expect(_spanColorFor(rich.text, '展开全文'), scheme.primary);
+
+      await tester.tapOnText(find.textRange.ofSubstring('展开全文'));
+      await tester.pumpAndSettle();
+      expect(linked, url);
+    });
+
+    testWidgets('正文里的「展开」二字与普通链接不被误改误染', (tester) async {
       settings.applyAutoExpandText(false);
       final status = Status.from({
         'id': '2302',
@@ -514,10 +602,11 @@ void main() {
             .first,
       );
       expect(_spanColorFor(rich.text, '欢迎展开 '), scheme.onSurface);
-      // 普通链接仍走 linkColor，不会被当成展开链接特判。
+      // 普通链接仍走 linkColor，既不改文案，也不会被当成展开链接特判。
       expect(_spanColorFor(rich.text, '展开'), scheme.primary);
       expect(_spanColorFor(rich.text, '…'), scheme.onSurface);
-      expect(_spanColorFor(rich.text, '全文'), scheme.primary);
+      expect(_spanColorFor(rich.text, '展开全文'), scheme.primary);
+      expect(rich.text.toPlainText(), '欢迎展开 展开…展开全文');
     });
   });
 
