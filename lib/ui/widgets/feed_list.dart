@@ -1055,6 +1055,7 @@ class StatusListState extends State<StatusList> {
     final monetColors = context.select<Settings, bool>(
       (s) => s.statusColorsMonet,
     );
+    final allowLongPressCopy = longPressCopyEnabled(context);
     // 所有微博列表共用同一个左右边距设置；调用方只决定上下留白。
     final side = statusSideOf(context);
     final padding =
@@ -1085,6 +1086,7 @@ class StatusListState extends State<StatusList> {
               evalMap,
               flat,
               side,
+              allowLongPressCopy,
             )
           : visibleItems.isEmpty
           ? _EmptyScrollable(padding: padding, child: _empty(controller))
@@ -1097,6 +1099,7 @@ class StatusListState extends State<StatusList> {
               evalMap,
               flat,
               side,
+              allowLongPressCopy,
             ),
     );
     // 卡片与扁平两种展示风格共用同一层 Monet 底色：卡片模式此前只有中性
@@ -1135,6 +1138,7 @@ class StatusListState extends State<StatusList> {
     Map<String, BlockEvalResult> evalMap,
     bool flat,
     double side,
+    bool allowLongPressCopy,
   ) {
     final header = widget.headerSliver!;
     final sliver = controller.loading && controller.items.isEmpty
@@ -1160,6 +1164,7 @@ class StatusListState extends State<StatusList> {
                 evalMap,
                 flat,
                 side,
+                allowLongPressCopy,
               ),
             ),
           );
@@ -1186,6 +1191,7 @@ class StatusListState extends State<StatusList> {
     Map<String, BlockEvalResult> evalMap,
     bool flat,
     double side,
+    bool allowLongPressCopy,
   ) {
     final leadingCount = widget.leading.length;
     if (index < leadingCount) return widget.leading[index];
@@ -1223,7 +1229,7 @@ class StatusListState extends State<StatusList> {
         !_expandedCollapsedIds.contains(status.id);
     final isHighlighted = eval?.shouldHighlight ?? false;
     final allowLongPress =
-        widget.onLongPressStatus != null && longPressCopyEnabled(context);
+        widget.onLongPressStatus != null && allowLongPressCopy;
     final item = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1362,6 +1368,7 @@ class StatusListState extends State<StatusList> {
     Map<String, BlockEvalResult> evalMap,
     bool flat,
     double side,
+    bool allowLongPressCopy,
   ) {
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
@@ -1383,6 +1390,7 @@ class StatusListState extends State<StatusList> {
           evalMap,
           flat,
           side,
+          allowLongPressCopy,
         ),
       ),
     );
