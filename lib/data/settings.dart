@@ -578,6 +578,13 @@ class Settings extends ChangeNotifier {
   NotifyInterval _notifyInterval = NotifyInterval.fifteen;
   bool _reverseBrowse = false;
 
+  /// 自动展开长微博与「查看图片」链接：列表不再折叠行数，截断长文自动拉全文，
+  /// 「查看图片」链接直接内联成图片。
+  bool _autoExpandContent = true;
+
+  /// 正文里的 `//@某人` 转发引用每层另起一行。
+  bool _repostChainLineBreaks = true;
+
   /// 本次更新后的软件交流群提示是否已经展示过（只弹一次）。
   bool _communityGroupPromptSeen = false;
 
@@ -875,6 +882,8 @@ class Settings extends ChangeNotifier {
       _readIntOrNull('notify_interval'),
     );
     _reverseBrowse = _readBool('reverse_browse', false);
+    _autoExpandContent = _readBool('auto_expand_content', true);
+    _repostChainLineBreaks = _readBool('repost_chain_line_breaks', true);
     _communityGroupPromptSeen = _readBool(
       'community_group_prompt_seen',
       false,
@@ -1114,6 +1123,8 @@ class Settings extends ChangeNotifier {
   bool get notifyBanner => _notifyBanner;
   NotifyInterval get notifyInterval => _notifyInterval;
   bool get reverseBrowse => _reverseBrowse;
+  bool get autoExpandContent => _autoExpandContent;
+  bool get repostChainLineBreaks => _repostChainLineBreaks;
   bool get communityGroupPromptSeen => _communityGroupPromptSeen;
   ImageBrowseQuality get imageBrowseQuality => _imageBrowseQuality;
   DataSaverMode get dataSaverMode => _dataSaverMode;
@@ -1736,6 +1747,20 @@ class Settings extends ChangeNotifier {
     if (_reverseBrowse == value) return;
     _reverseBrowse = value;
     _prefs.setBool('reverse_browse', value);
+    notifyListeners();
+  }
+
+  void applyAutoExpandContent(bool value) {
+    if (_autoExpandContent == value) return;
+    _autoExpandContent = value;
+    _prefs.setBool('auto_expand_content', value);
+    notifyListeners();
+  }
+
+  void applyRepostChainLineBreaks(bool value) {
+    if (_repostChainLineBreaks == value) return;
+    _repostChainLineBreaks = value;
+    _prefs.setBool('repost_chain_line_breaks', value);
     notifyListeners();
   }
 

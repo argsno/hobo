@@ -118,6 +118,8 @@ String exportBackupJson({
     'notify_banner': settings.notifyBanner,
     'notify_interval': settings.notifyInterval.minutes,
     'reverse_browse': settings.reverseBrowse,
+    'auto_expand_content': settings.autoExpandContent,
+    'repost_chain_line_breaks': settings.repostChainLineBreaks,
     'image_browse_quality': settings.imageBrowseQuality.key,
     'data_saver_mode': settings.dataSaverMode.key,
     'data_saver_hide_images': settings.dataSaverHideImages,
@@ -496,6 +498,14 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   }
   final reverseBrowse = asBool('reverse_browse');
   if (reverseBrowse != null) settings.applyReverseBrowse(reverseBrowse);
+  final autoExpandContent = asBool('auto_expand_content');
+  if (autoExpandContent != null) {
+    settings.applyAutoExpandContent(autoExpandContent);
+  }
+  final repostChainLineBreaks = asBool('repost_chain_line_breaks');
+  if (repostChainLineBreaks != null) {
+    settings.applyRepostChainLineBreaks(repostChainLineBreaks);
+  }
   final imgQuality = asString('image_browse_quality');
   if (imgQuality != null) {
     settings.applyImageBrowseQuality(ImageBrowseQuality.fromKey(imgQuality));

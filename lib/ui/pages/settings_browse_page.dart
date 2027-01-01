@@ -369,6 +369,24 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
                 ),
               ),
               HoboRow(
+                title: '自动展开长微博与图片',
+                subtitle: '长微博直接显示全文、「查看图片」直接显示图片',
+                leading: const GlyphIcon(HoboGlyphs.list, size: 20),
+                trailing: Switch(
+                  value: settings.autoExpandContent,
+                  onChanged: settings.applyAutoExpandContent,
+                ),
+              ),
+              HoboRow(
+                title: '转发引用分行',
+                subtitle: '正文里 //@某人 的每一层引用另起一行',
+                leading: const GlyphIcon(HoboGlyphs.list, size: 20),
+                trailing: Switch(
+                  value: settings.repostChainLineBreaks,
+                  onChanged: settings.applyRepostChainLineBreaks,
+                ),
+              ),
+              HoboRow(
                 title: '附近城市',
                 subtitle: settings.nearbyCustom
                     ? settings.nearbyPlaceName

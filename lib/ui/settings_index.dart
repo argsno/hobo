@@ -380,6 +380,20 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     onOpen: openSettingsBrowse,
   ),
   SettingsSearchEntry(
+    title: '自动展开长微博与图片',
+    section: '浏览与显示',
+    subtitle: '长微博直接显示全文、「查看图片」直接显示图片',
+    keywords: ['zd', 'zk', 'wb', 'tp', '自动展开', '长微博', '全文', '查看图片', '图片'],
+    onOpen: openSettingsBrowse,
+  ),
+  SettingsSearchEntry(
+    title: '转发引用分行',
+    section: '浏览与显示',
+    subtitle: '正文里 //@某人 的每一层引用另起一行',
+    keywords: ['zf', 'yy', 'fh', '转发', '引用', '分行', '换行', '//@'],
+    onOpen: openSettingsBrowse,
+  ),
+  SettingsSearchEntry(
     title: '微博底色跟随 Monet',
     section: '浏览与显示',
     subtitle: '微博列表 / 详情页底色按主题取色，关掉恢复中性底色',

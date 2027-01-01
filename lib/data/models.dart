@@ -1456,6 +1456,7 @@ class Status {
     this.isPaid = false,
     this.isFastRepost = false,
     this.fastRepostUser = '',
+    this.isLongText = false,
   });
 
   final String id;
@@ -1497,6 +1498,9 @@ class Status {
   final bool isFastRepost;
   final String fastRepostUser;
 
+  /// 当前正文只是接口截断版（`isLongText=true`），卡片可据此懒拉全文。
+  final bool isLongText;
+
   /// 本条微博的全部配图（不含视频封面），顺序与接口一致。
   List<Pic> get pics => [
     for (final item in media)
@@ -1537,6 +1541,7 @@ class Status {
     int? reposts,
     int? reads,
     User? user,
+    bool? isLongText,
   }) {
     return Status(
       id: id,
@@ -1571,6 +1576,7 @@ class Status {
       isPaid: isPaid,
       isFastRepost: isFastRepost,
       fastRepostUser: fastRepostUser,
+      isLongText: isLongText ?? this.isLongText,
     );
   }
 
@@ -1631,6 +1637,8 @@ class Status {
       if (isPaid) 'is_paid': 1,
       if (isFastRepost) 'repost_type': 2,
       if (fastRepostUser.isNotEmpty) 'hobo_fast_repost_user': fastRepostUser,
+      // 快照恢复后还要知道正文是截断版，才能继续懒拉全文。
+      if (isLongText) 'isLongText': true,
     };
   }
 
@@ -1756,10 +1764,20 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
       o.boolean('is_edit') ||
       o.boolean('isEdit');
 
+  final longTextObj = o.obj('longText');
+  final embeddedLongText = firstNonEmpty([
+    longTextObj?.str('longTextContent') ?? '',
+    o.str('longTextContent'),
+  ]);
+  final hasEmbeddedLongText = embeddedLongText.trim().isNotEmpty;
+  final isLongText =
+      !hasEmbeddedLongText &&
+      (o.boolean('isLongText') || o.intOf('isLongText') == 1);
+
   return Status(
     id: id,
     mid: firstNonEmpty([o.str('mid'), id]),
-    textHtml: o.str('text'),
+    textHtml: hasEmbeddedLongText ? embeddedLongText : o.str('text'),
     createdAt: normalizeWeiboTime(o.str('created_at')),
     source: stripHtml(o.str('source')),
     user: User.from(o.obj('user')),
@@ -1792,6 +1810,7 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
     isPaid: isPaid,
     isFastRepost: isFastRepost,
     fastRepostUser: fastRepostUser,
+    isLongText: isLongText,
   );
 }
 

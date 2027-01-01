@@ -49,6 +49,8 @@ const _tagFeedConcurrency = 4;
 const _tagFeedPageSize = 20;
 const _tagFeedCatchupRounds = 3;
 const _tagCursorEnd = '';
+const _longTextFailureTtlMs = 60 * 1000;
+const _longTextMaxConcurrent = 3;
 
 const _guestBlocked = '纯本地模式看不了这里，登录后可用';
 const _loginRequired = '纯本地模式不能这样操作，登录后可用';
@@ -622,6 +624,13 @@ class Repo extends ChangeNotifier {
 
   final Map<String, VoteInfo> _voteCache = {};
   final Map<String, String> _statusVoteIdCache = {};
+
+  /// 长微博全文缓存：同一 id 成功结果只拉一次，失败结果短暂缓存避免刷屏重试。
+  final Map<String, String> _longTextCache = {};
+  final Map<String, Future<String?>> _longTextPending = {};
+  final Map<String, int> _longTextFailedAt = {};
+  int _longTextActive = 0;
+  final List<Completer<void>> _longTextWaiters = [];
   final Map<String, String> _uidByNameCache = {};
   final Map<String, int> _likeBusy = {};
 
@@ -1071,6 +1080,8 @@ class Repo extends ChangeNotifier {
     _followedSyncPending = null;
     _voteCache.clear();
     _statusVoteIdCache.clear();
+    _longTextCache.clear();
+    _longTextFailedAt.clear();
     _superTopicCheckInKey = '';
     _checkedInSuperTopics = <String>{};
   }
@@ -2531,6 +2542,156 @@ class Repo extends ChangeNotifier {
         }
         rethrow;
       }
+    }
+  }
+
+  /// 接口截断的长微博全文（HTML）：先走桌面 `ajax/statuses/longtext`，
+  /// 失败再退回移动 `statuses/extend`；都失败返回 null，不把异常抛给列表 UI。
+  /// 会话内缓存成功结果，并发去重；失败结果缓存 60 秒，并限制同时最多 3 个请求。
+  Future<String?> longTextContent(String id) {
+    final cleanId = id.trim();
+    if (cleanId.isEmpty) return Future<String?>.value();
+    final cached = _longTextCache[cleanId];
+    if (cached != null) return Future<String?>.value(cached);
+    final pending = _longTextPending[cleanId];
+    if (pending != null) return pending;
+    final failedAt = _longTextFailedAt[cleanId];
+    if (failedAt != null &&
+        DateTime.now().millisecondsSinceEpoch - failedAt <
+            _longTextFailureTtlMs) {
+      return Future<String?>.value();
+    }
+    final future = _runLongTextFetch(cleanId);
+    _longTextPending[cleanId] = future;
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_longTextPending[cleanId], future)) {
+          _longTextPending.remove(cleanId);
+        }
+      }),
+    );
+    return future;
+  }
+
+  Future<String?> _runLongTextFetch(String id) async {
+    String? content;
+    try {
+      content = await _fetchLongTextLimited(id);
+    } on Object {
+      content = null;
+    }
+    if (content != null && content.isNotEmpty) {
+      _longTextCache[id] = content;
+      _longTextFailedAt.remove(id);
+      return content;
+    }
+    _longTextFailedAt[id] = DateTime.now().millisecondsSinceEpoch;
+    return null;
+  }
+
+  Future<String?> _fetchLongTextLimited(String id) async {
+    while (_longTextActive >= _longTextMaxConcurrent) {
+      final waiter = Completer<void>();
+      _longTextWaiters.add(waiter);
+      await waiter.future;
+    }
+    _longTextActive++;
+    try {
+      return await _fetchLongText(id);
+    } finally {
+      _longTextActive--;
+      if (_longTextWaiters.isNotEmpty) {
+        _longTextWaiters.removeAt(0).complete();
+      }
+    }
+  }
+
+  Future<String?> _fetchLongText(String id) async {
+    final desktop = await _longTextFromDesktop(id);
+    if (desktop != null) return desktop;
+    return _longTextFromMobile(id);
+  }
+
+  String _longTextFromPayload(Map<String, dynamic>? map) {
+    if (map == null) return '';
+    final nested = map.obj('longText');
+    return firstNonEmpty([
+      nested?.str('longTextContent') ?? '',
+      map.str('longTextContent'),
+    ]);
+  }
+
+  String _extractLongText(Map<String, dynamic> root) {
+    return firstNonEmpty([
+      _longTextFromPayload(root.obj('data')),
+      _longTextFromPayload(root),
+    ]).trim();
+  }
+
+  Future<String?> _longTextFromDesktop(String id) async {
+    final target = Api.url('https://weibo.com/ajax/statuses/longtext', {
+      'id': id,
+    });
+    final loggedIn = hasSession();
+    var warmed = !loggedIn || _desktopXsrf().isNotEmpty;
+    while (true) {
+      String? cookieHeader;
+      String? xsrf;
+      if (loggedIn) {
+        try {
+          cookieHeader = _desktopCookieOrFallback();
+          final token = _desktopXsrf();
+          xsrf = token.isEmpty ? null : token;
+        } on Object {
+          return null;
+        }
+      } else {
+        cookieHeader = cookie();
+        if (cookieHeader == null || cookieHeader.isEmpty) {
+          try {
+            cookieHeader = await _visitorFor(null);
+          } on Object {
+            return null;
+          }
+        }
+      }
+      try {
+        final root = await Api.getDesktop(
+          target,
+          cookieHeader,
+          xsrfToken: xsrf,
+        );
+        if (root.has('ok') && root.intOf('ok', 1) != 1) return null;
+        final content = _extractLongText(root);
+        return content.isEmpty ? null : content;
+      } on ApiHttpException catch (e) {
+        if (loggedIn && !warmed && (e.code == 400 || e.code == 403)) {
+          warmed = true;
+          try {
+            await _warmDesktopXsrf(_desktopCookie());
+          } on Object {
+            return null;
+          }
+          continue;
+        }
+        return null;
+      } on Object {
+        return null;
+      }
+    }
+  }
+
+  Future<String?> _longTextFromMobile(String id) async {
+    try {
+      final root = await _get(
+        Api.url('https://m.weibo.cn/statuses/extend', {'id': id}),
+        cookie(),
+      );
+      if (root.has('ok') && root.intOf('ok', 1) != 1) return null;
+      final content = _extractLongText(root);
+      return content.isEmpty ? null : content;
+    } on Object {
+      return null;
     }
   }
 

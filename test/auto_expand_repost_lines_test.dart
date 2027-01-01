@@ -1,0 +1,557 @@
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hobo/data/backup.dart';
+import 'package:hobo/data/block_rules.dart';
+import 'package:hobo/data/follow_tags.dart';
+import 'package:hobo/data/html_text.dart';
+import 'package:hobo/data/models.dart';
+import 'package:hobo/data/repo.dart';
+import 'package:hobo/data/settings.dart';
+import 'package:hobo/data/store.dart';
+import 'package:hobo/ui/localizations.dart';
+import 'package:hobo/ui/settings_index.dart';
+import 'package:hobo/ui/theme.dart';
+import 'package:hobo/ui/widgets/status_card.dart';
+import 'package:hobo/ui/widgets/weibo_text.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeLongTextRepo extends Repo {
+  _FakeLongTextRepo({
+    required super.store,
+    required super.settings,
+    required super.followTags,
+    this.content,
+  });
+
+  final String? content;
+  int calls = 0;
+
+  @override
+  Future<String?> longTextContent(String id) async {
+    calls++;
+    return content;
+  }
+}
+
+String _segmentsText(List<WeiboSegment>? segments) {
+  if (segments == null) return '';
+  return segments
+      .map(
+        (seg) => switch (seg) {
+          WeiboTextSegment(:final text) => text,
+          WeiboLinkSegment(:final text) => text,
+          WeiboEmojiSegment(:final alt) => alt,
+        },
+      )
+      .join();
+}
+
+Status _longStatus({bool longText = false}) {
+  final body = List.generate(
+    30,
+    (i) => '这是一段非常长的微博正文内容第$i行，用来测试折叠与展开行为。',
+  ).join();
+  return Status(
+    id: longText ? 'longtext1' : 'long1',
+    mid: longText ? 'longtext1' : 'long1',
+    textHtml: body,
+    createdAt: '',
+    source: '',
+    user: const User(id: 'u1', name: '博主', avatar: ''),
+    isLongText: longText,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tmp;
+  late Settings settings;
+  late Store store;
+  late FollowTags tags;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    tmp = Directory.systemTemp.createTempSync('hobo_auto_expand_test_');
+    settings = Settings(prefs);
+    store = await Store.open(tmp);
+    tags = FollowTags(store);
+  });
+
+  tearDown(() {
+    try {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // 异步落盘可能短暂占用临时目录，交给系统清理。
+    }
+  });
+
+  Widget host(Widget home, {Repo? repo}) {
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: settings),
+        Provider.value(value: store),
+        ChangeNotifierProvider.value(value: tags),
+        if (repo != null) ChangeNotifierProvider<Repo>.value(value: repo),
+      ],
+      child: PrismApp(
+        theme: hoboTheme(brightness: Brightness.light, accentArgb: 0),
+        uiStyle: UiStyle.prism,
+        localizationsDelegates: HoboUiLocalizations.delegates,
+        supportedLocales: const [Locale('zh', 'CN')],
+        locale: const Locale('zh', 'CN'),
+        builder: (context, inner) => ViewScope(
+          size: MediaQuery.sizeOf(context),
+          isMobile: true,
+          child: inner ?? const SizedBox.shrink(),
+        ),
+        home: home,
+      ),
+    );
+  }
+
+  Widget scrollCard(Widget card) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: SizedBox(width: 380, child: card),
+    );
+  }
+
+  group('自动展开正文行数', () {
+    testWidgets('长正文主卡默认全展开，关开关后出现展开全文按钮', (tester) async {
+      final status = _longStatus();
+      await tester.pumpWidget(host(scrollCard(StatusCard(status: status))));
+      await tester.pumpAndSettle();
+
+      expect(find.text('展开全文'), findsNothing);
+      final bodyText = tester.widget<WeiboText>(find.byType(WeiboText).first);
+      expect(bodyText.maxLines, greaterThan(10));
+
+      settings.applyAutoExpandContent(false);
+      await tester.pumpWidget(host(scrollCard(StatusCard(status: status))));
+      await tester.pumpAndSettle();
+      expect(find.text('展开全文'), findsOneWidget);
+    });
+
+    testWidgets('转发块长正文默认全展开，不出现折叠按钮', (tester) async {
+      final quoted = _longStatus();
+      await tester.pumpWidget(
+        host(
+          scrollCard(
+            RetweetBlock(
+              status: quoted,
+              onLink: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('展开全文'), findsNothing);
+      final bodyText = tester.widget<WeiboText>(find.byType(WeiboText).first);
+      expect(bodyText.maxLines, greaterThan(6));
+    });
+  });
+
+  group('长微博 isLongText 解析与懒拉全文', () {
+    test('isLongText 标记、内嵌全文与 toJson 往返', () {
+      final truncated = Status.from({
+        'id': '1001',
+        'mid': '1001',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+      })!;
+      expect(truncated.isLongText, isTrue);
+      expect(truncated.textHtml, '截断版正文…全文');
+
+      final embedded = Status.from({
+        'id': '1002',
+        'mid': '1002',
+        'text': '截断版…全文',
+        'isLongText': true,
+        'longTextContent': '<p>直接下发的完整正文</p>',
+      })!;
+      expect(embedded.isLongText, isFalse);
+      expect(embedded.textHtml, '<p>直接下发的完整正文</p>');
+
+      final nested = Status.from({
+        'id': '1003',
+        'mid': '1003',
+        'text': '截断版…全文',
+        'isLongText': true,
+        'longText': {'longTextContent': '<p>嵌套字段里的完整正文</p>'},
+      })!;
+      expect(nested.isLongText, isFalse);
+      expect(nested.textHtml, '<p>嵌套字段里的完整正文</p>');
+
+      final roundTrip = Status.from(truncated.toJson())!;
+      expect(roundTrip.isLongText, isTrue);
+      expect(roundTrip.textHtml, '截断版正文…全文');
+      expect(truncated.copyWith(liked: true).isLongText, isTrue);
+    });
+
+    testWidgets('卡片懒拉全文后替换截断版正文，且重建不重复拉取', (tester) async {
+      final truncated = Status.from({
+        'id': '2001',
+        'mid': '2001',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        content: '<p>拉回来的完整正文内容</p>',
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: truncated)), repo: repo),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 1);
+      expect(
+        find.textContaining('拉回来的完整正文内容', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsNothing,
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: truncated)), repo: repo),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 1);
+      repo.dispose();
+    });
+
+    testWidgets('拉取失败保留截断版正文', (tester) async {
+      final truncated = Status.from({
+        'id': '2003',
+        'mid': '2003',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        content: null,
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: truncated)), repo: repo),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 1);
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsOneWidget,
+      );
+      repo.dispose();
+    });
+
+    testWidgets('关开关时不拉全文，保持截断版正文', (tester) async {
+      settings.applyAutoExpandContent(false);
+      final truncated = Status.from({
+        'id': '2004',
+        'mid': '2004',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        content: '<p>不应出现的完整正文</p>',
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: truncated)), repo: repo),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 0);
+      expect(
+        find.textContaining('不应出现的完整正文', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsOneWidget,
+      );
+      repo.dispose();
+    });
+
+    testWidgets('无 Repo 注入时显示截断版且不崩溃', (tester) async {
+      final truncated = Status.from({
+        'id': '2002',
+        'mid': '2002',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: truncated))),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('查看图片链接内联', () {
+    const target =
+        'https://wx3.sinaimg.cn/large/005F1trVly1ij8dip16lcj30u618pkdz.jpg';
+    const href =
+        'https://weibo.cn/sinaurl?u=https%3A%2F%2Fwx3.sinaimg.cn%2Flarge%2F'
+        '005F1trVly1ij8dip16lcj30u618pkdz.jpg';
+
+    test('多个查看图片链接收成一组并收拾相邻空白', () {
+      const second = 'https://wx1.sinaimg.cn/large/two.jpg';
+      final segments = parseWeiboHtml(
+        '图一 <a href="$href">查看图片</a> 和 图二 '
+        '<a href="$href">查看大图</a>',
+      );
+      final extracted = extractViewImageLinks(segments);
+      // 两个链接指向同一 URL 时只保留一张图。
+      expect(extracted.imageUrls, [target]);
+      expect(_segmentsText(extracted.segments), '图一 和 图二');
+
+      final two = parseWeiboHtml(
+        '图一 <a href="$href">查看图片</a> 图二 '
+        '<a href="https://weibo.cn/sinaurl?u=https%3A%2F%2Fwx1.sinaimg.cn%2Flarge%2Ftwo.jpg">查看原图</a>',
+      );
+      final twoOut = extractViewImageLinks(two);
+      expect(twoOut.imageUrls.length, 2);
+      expect(twoOut.imageUrls.last, second);
+      expect(_segmentsText(twoOut.segments), '图一 图二');
+
+      final glued = parseWeiboHtml(
+        'foo<a href="$href">查看图片</a>bar',
+      );
+      expect(
+        _segmentsText(extractViewImageLinks(glued).segments),
+        'foo bar',
+      );
+
+      final unresolved = parseWeiboHtml(
+        '看 <a href="https://example.com/not-image">查看图片</a> 这里',
+      );
+      final unresolvedOut = extractViewImageLinks(unresolved);
+      expect(unresolvedOut.imageUrls, isEmpty);
+      expect(_segmentsText(unresolvedOut.segments), '看 查看图片 这里');
+    });
+
+    testWidgets('pic_ids 为空时内联展示图片，正文去掉链接文字', (tester) async {
+      final status = Status.from({
+        'id': '3001',
+        'mid': '3001',
+        'text': '看这张 <a href="$href">查看图片</a>',
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      expect(status.pics, isEmpty);
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status, onImage: (_, _) {}))),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PicGrid), findsOneWidget);
+      final grid = tester.widget<PicGrid>(find.byType(PicGrid));
+      expect(grid.pics.single.large, target);
+      expect(find.textContaining('查看图片', findRichText: true), findsNothing);
+      final bodyText = tester.widget<WeiboText>(find.byType(WeiboText).first);
+      final joined = _segmentsText(bodyText.segments);
+      expect(joined, contains('看这张'));
+      expect(joined.endsWith(' '), isFalse);
+    });
+
+    testWidgets('与已有配图同 URL 时按 URL 去重，不重复摆图', (tester) async {
+      final status = Status.from({
+        'id': '3002',
+        'mid': '3002',
+        'text': '看这张 <a href="$href">查看图片</a>',
+        'user': {'id': 'u1', 'screen_name': '博主'},
+        'pics': [
+          {
+            'url': 'https://wx3.sinaimg.cn/orj360/005F1trVly1ij8dip16lcj30u618pkdz.jpg',
+            'large': {'url': target},
+          },
+        ],
+      })!;
+      expect(status.pics.length, 1);
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status, onImage: (_, _) {}))),
+      );
+      await tester.pumpAndSettle();
+
+      final grids = tester.widgetList<PicGrid>(find.byType(PicGrid)).toList();
+      expect(grids.length, 1);
+      expect(grids.single.pics.length, 1);
+      expect(find.textContaining('查看图片', findRichText: true), findsNothing);
+    });
+
+    testWidgets('关开关后查看图片链接保持原样可点', (tester) async {
+      settings.applyAutoExpandContent(false);
+      final status = Status.from({
+        'id': '3003',
+        'mid': '3003',
+        'text': '看这张 <a href="$href">查看图片</a>',
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status, onImage: (_, _) {}))),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PicGrid), findsNothing);
+      expect(
+        find.textContaining('查看图片', findRichText: true),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('//@ 转发引用分行', () {
+    test('链接型 @、纯文本 @ 与多层链都另起一行，链接保持可点', () {
+      final linked = parseWeiboHtml(
+        "我的评价//<a href='/n/甲'>@甲</a>:同意",
+      );
+      final linkedOut = applyRepostChainLineBreaks(linked);
+      expect(_segmentsText(linkedOut), '我的评价\n//@甲:同意');
+      final linkedAt = linkedOut.whereType<WeiboLinkSegment>().toList();
+      expect(linkedAt.single.text, '@甲');
+      expect(linkedAt.single.url, '/n/甲');
+
+      final plain = parseWeiboHtml('我的评价//@乙:确实');
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(plain)),
+        '我的评价\n//@乙:确实',
+      );
+
+      final multi = parseWeiboHtml(
+        "我的评价//<a href='/n/甲'>@甲</a>:同意//@乙:确实",
+      );
+      final multiOut = applyRepostChainLineBreaks(multi);
+      expect(_segmentsText(multiOut), '我的评价\n//@甲:同意\n//@乙:确实');
+      expect(
+        multiOut.whereType<WeiboLinkSegment>().map((s) => s.text).toList(),
+        ['@甲', '@乙'],
+      );
+    });
+
+    test('URL 里的 // 与普通 // 不误伤，开头和已有换行不重复加', () {
+      final url = parseWeiboHtml('看 https://example.com//@甲 这');
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(url)),
+        '看 https://example.com//@甲 这',
+      );
+
+      final ordinary = parseWeiboHtml('路径 a//b 没有 @');
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(ordinary)),
+        '路径 a//b 没有 @',
+      );
+
+      final start = parseWeiboHtml("//<a href='/n/甲'>@甲</a>:内容");
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(start)),
+        '//@甲:内容',
+      );
+
+      final already = parseWeiboHtml(
+        "第一行\n//<a href='/n/甲'>@甲</a>:内容",
+      );
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(already)),
+        '第一行\n//@甲:内容',
+      );
+    });
+
+    testWidgets('关开关后正文不再给 //@ 插入换行', (tester) async {
+      settings.applyRepostChainLineBreaks(false);
+      const status = Status(
+        id: '4001',
+        mid: '4001',
+        textHtml: "我的评价//<a href='/n/甲'>@甲</a>:同意",
+        createdAt: '',
+        source: '',
+        user: User(id: 'u1', name: '博主'),
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status, onLink: (_) {}))),
+      );
+      await tester.pumpAndSettle();
+      final bodyText = tester.widget<WeiboText>(find.byType(WeiboText).first);
+      expect(_segmentsText(bodyText.segments), '我的评价//@甲:同意');
+
+      settings.applyRepostChainLineBreaks(true);
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status, onLink: (_) {}))),
+      );
+      await tester.pumpAndSettle();
+      final separated = tester.widget<WeiboText>(
+        find.byType(WeiboText).first,
+      );
+      expect(_segmentsText(separated.segments), '我的评价\n//@甲:同意');
+    });
+  });
+
+  group('设置默认值、持久化与备份往返', () {
+    test('两个开关默认开启并持久化', () async {
+      expect(settings.autoExpandContent, isTrue);
+      expect(settings.repostChainLineBreaks, isTrue);
+
+      settings
+        ..applyAutoExpandContent(false)
+        ..applyRepostChainLineBreaks(false);
+      expect(settings.autoExpandContent, isFalse);
+      expect(settings.repostChainLineBreaks, isFalse);
+      expect(settingsIndexHasTitle('自动展开长微博与图片'), isTrue);
+      expect(settingsIndexHasTitle('转发引用分行'), isTrue);
+
+      final reloaded = Settings(await SharedPreferences.getInstance());
+      expect(reloaded.autoExpandContent, isFalse);
+      expect(reloaded.repostChainLineBreaks, isFalse);
+    });
+
+    test('backup 导出导入保留两个开关', () async {
+      settings
+        ..applyAutoExpandContent(false)
+        ..applyRepostChainLineBreaks(false);
+      final block = BlockList(store, settings);
+      final raw = exportBackupJson(
+        settings: settings,
+        blockList: block,
+        store: store,
+        followTags: tags,
+      );
+
+      SharedPreferences.setMockInitialValues({});
+      final settingsB = Settings(await SharedPreferences.getInstance());
+      expect(settingsB.autoExpandContent, isTrue);
+      expect(settingsB.repostChainLineBreaks, isTrue);
+      final blockB = BlockList(store, settingsB);
+      applyBackupJson(
+        raw,
+        settings: settingsB,
+        blockList: blockB,
+        store: store,
+        followTags: tags,
+      );
+      expect(settingsB.autoExpandContent, isFalse);
+      expect(settingsB.repostChainLineBreaks, isFalse);
+      block.dispose();
+      blockB.dispose();
+    });
+  });
+}
+
+bool settingsIndexHasTitle(String title) =>
+    settingsSearchIndex.any((entry) => entry.title == title);

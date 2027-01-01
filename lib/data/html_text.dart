@@ -239,6 +239,203 @@ List<WeiboSegment> parseWeiboHtml(String html) {
   return result;
 }
 
+/// 正文里「查看图片 / 查看大图 / 查看原图」这类链接文字。
+const viewImageLinkLabels = {'查看图片', '查看大图', '查看原图'};
+
+bool isViewImageLinkText(String text) =>
+    viewImageLinkLabels.contains(text.trim());
+
+/// 解出「查看图片」链接指向的图片直链；解不出返回 null。
+String? viewImageLinkTarget(String url) {
+  final resolved = unwrapSinaUrl(url) ?? url;
+  final trimmed = resolved.trim();
+  if (!isImageLink(trimmed)) return null;
+  return trimmed;
+}
+
+RegExp _trailingWsPattern() => RegExp(r'\s+$');
+RegExp _leadingWsPattern() => RegExp(r'^\s+');
+
+/// 从正文片段里抽出「查看图片」类链接，返回去掉这些链接后的片段和图片直链。
+/// 解不出图片直链的链接保持原样留在正文里；删掉链接后收拾相邻空白，避免末尾
+/// 留 trailing 空格或把两侧英文单词粘连。
+({List<WeiboSegment> segments, List<String> imageUrls}) extractViewImageLinks(
+  List<WeiboSegment> segments,
+) {
+  if (segments.isEmpty) {
+    return (segments: segments, imageUrls: const <String>[]);
+  }
+  final trailingWs = _trailingWsPattern();
+  final leadingWs = _leadingWsPattern();
+  final merged = <WeiboSegment>[];
+  final urls = <String>[];
+  final seen = <String>{};
+  var removedAny = false;
+  // 删掉链接后留下的缺口：下次遇到文本时收拾两侧空白，避免留下双空格或粘连单词。
+  var gap = false;
+
+  void appendText(String text) {
+    if (text.isEmpty) return;
+    if (merged.isNotEmpty && merged.last is WeiboTextSegment) {
+      final prev = (merged.removeLast() as WeiboTextSegment).text;
+      if (gap) {
+        final leftTrail = trailingWs.firstMatch(prev)?.group(0) ?? '';
+        final rightLead = leadingWs.firstMatch(text)?.group(0) ?? '';
+        final boundary = '$leftTrail$rightLead';
+        final left = prev.replaceFirst(trailingWs, '');
+        final right = text.replaceFirst(leadingWs, '');
+        if (boundary.isNotEmpty) {
+          final sep = boundary.contains('\n') ? '\n' : ' ';
+          merged.add(WeiboTextSegment('$left$sep$right'));
+        } else if (RegExp(r'[A-Za-z0-9]$').hasMatch(left) &&
+            RegExp(r'^[A-Za-z0-9]').hasMatch(right)) {
+          // 两侧都是英文单词字符时补一个空格，中文直接相接保持自然。
+          merged.add(WeiboTextSegment('$left $right'));
+        } else {
+          merged.add(WeiboTextSegment('$left$right'));
+        }
+        gap = false;
+      } else {
+        merged.add(WeiboTextSegment('$prev$text'));
+      }
+      return;
+    }
+    var value = text;
+    if (gap) {
+      value = value.replaceFirst(leadingWs, '');
+      gap = false;
+    }
+    if (value.isNotEmpty) merged.add(WeiboTextSegment(value));
+  }
+
+  for (final seg in segments) {
+    if (seg is WeiboLinkSegment && isViewImageLinkText(seg.text)) {
+      final target = viewImageLinkTarget(seg.url);
+      if (target != null) {
+        removedAny = true;
+        if (seen.add(target)) urls.add(target);
+        gap = true;
+        continue;
+      }
+    }
+    if (seg is WeiboTextSegment) {
+      appendText(seg.text);
+      continue;
+    }
+    if (gap) {
+      if (merged.isNotEmpty && merged.last is WeiboTextSegment) {
+        final prev = (merged.removeLast() as WeiboTextSegment).text;
+        final trimmed = prev.replaceFirst(trailingWs, '');
+        if (trimmed.isNotEmpty) merged.add(WeiboTextSegment(trimmed));
+      }
+      gap = false;
+    }
+    merged.add(seg);
+  }
+  if (!removedAny) {
+    return (segments: segments, imageUrls: const <String>[]);
+  }
+  if (merged.isNotEmpty && merged.last is WeiboTextSegment) {
+    final last = (merged.removeLast() as WeiboTextSegment).text;
+    final trimmed = last.replaceFirst(trailingWs, '');
+    if (trimmed.isNotEmpty) merged.add(WeiboTextSegment(trimmed));
+  }
+  return (
+    segments: List<WeiboSegment>.unmodifiable(merged),
+    imageUrls: List<String>.unmodifiable(urls),
+  );
+}
+
+bool _isRepostMentionSegment(WeiboSegment segment) =>
+    segment is WeiboLinkSegment && segment.text.trimLeft().startsWith('@');
+
+/// `//` 是否真的是转发引用标记：排除 `https://` 这类 URL 里的双斜杠。
+bool _isRepostMarkerAt(String text, int index) {
+  if (index < 0 || index + 1 >= text.length) return false;
+  var tokenStart = index;
+  while (tokenStart > 0) {
+    final c = text.codeUnitAt(tokenStart - 1);
+    if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) break;
+    tokenStart--;
+  }
+  final prefix = text.substring(tokenStart, index);
+  if (prefix.endsWith(':')) return false;
+  if (prefix.contains('://')) return false;
+  return true;
+}
+
+String _applyLineBreaksToText(
+  String text, {
+  required bool followedByMention,
+  required bool hasPriorContent,
+  required bool priorEndsWithNewline,
+}) {
+  if (!text.contains('//')) return text;
+  final indices = <int>[];
+  for (var i = 0; i + 1 < text.length; i++) {
+    if (text.codeUnitAt(i) != 0x2F || text.codeUnitAt(i + 1) != 0x2F) {
+      continue;
+    }
+    final followedByAt =
+        i + 2 < text.length && text.codeUnitAt(i + 2) == 0x40;
+    final trailingBeforeMentionLink =
+        followedByMention && i == text.length - 2;
+    if (!followedByAt && !trailingBeforeMentionLink) continue;
+    if (!_isRepostMarkerAt(text, i)) continue;
+    if (i == 0) {
+      if (!hasPriorContent || priorEndsWithNewline) continue;
+    } else if (text.codeUnitAt(i - 1) == 0x0A) {
+      continue;
+    }
+    indices.add(i);
+  }
+  if (indices.isEmpty) return text;
+  final buffer = StringBuffer();
+  var cursor = 0;
+  for (final index in indices) {
+    if (index < cursor) continue;
+    buffer.write(text.substring(cursor, index));
+    buffer.write('\n');
+    cursor = index;
+  }
+  buffer.write(text.substring(cursor));
+  return buffer.toString();
+}
+
+/// 把正文里每个 `//@某人` 引用段挪到新行开头；只动纯文本片段与 `@` 链接前的
+/// `//`，不改 `@` 链接本身、表情、话题与其它链接。已是行首的不重复加换行，
+/// URL 里的 `//` 不误伤。
+List<WeiboSegment> applyRepostChainLineBreaks(List<WeiboSegment> segments) {
+  if (segments.isEmpty) return segments;
+  final out = <WeiboSegment>[];
+  var changed = false;
+  var hasContent = false;
+  var priorEndsWithNewline = false;
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
+    final next = i + 1 < segments.length ? segments[i + 1] : null;
+    if (segment is WeiboTextSegment) {
+      final transformed = _applyLineBreaksToText(
+        segment.text,
+        followedByMention: next != null && _isRepostMentionSegment(next),
+        hasPriorContent: hasContent,
+        priorEndsWithNewline: priorEndsWithNewline,
+      );
+      if (transformed != segment.text) changed = true;
+      if (transformed.isNotEmpty) {
+        out.add(WeiboTextSegment(transformed));
+        hasContent = true;
+        priorEndsWithNewline = transformed.endsWith('\n');
+      }
+    } else {
+      out.add(segment);
+      hasContent = true;
+      priorEndsWithNewline = false;
+    }
+  }
+  return changed ? List<WeiboSegment>.unmodifiable(out) : segments;
+}
+
 /// 将正文首尾连续的超话链接从片段列表中剥离出来（保留正文中间语义相关的超话提及）。
 ///
 /// 严格依赖 [WeiboLinkSegment.isSuperTopic]（即 `100808` + 32 位十六进制容器校验），

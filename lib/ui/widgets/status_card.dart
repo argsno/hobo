@@ -7,6 +7,7 @@ import '../../data/font_scale.dart';
 import '../../data/html_text.dart';
 import '../../data/links.dart';
 import '../../data/models.dart';
+import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/super_topic_id.dart';
 import '../font_tuning.dart';
@@ -29,16 +30,30 @@ String picHeroTag(Pic pic) => pic.heroTag.isNotEmpty
     : hoboPicHeroTag(pic.thumb.isNotEmpty ? pic.thumb : pic.large);
 
 /// 正文里「查看图片」这类链接：点了直接进看图页，而不是跳网页或原微博。
-const _viewImageLabels = {'查看图片', '查看大图', '查看原图'};
-
-bool _isViewImageLink(String text) => _viewImageLabels.contains(text.trim());
+bool _isViewImageLink(String text) => isViewImageLinkText(text);
 
 /// 「查看图片」链接指向的那张图。微博把它包在 `sinaurl?u=` 里，解开后是
 /// `sinaimg.cn/large/xxx.jpg` 这样的直链；解不出图片地址就返回 null。
 Pic? _linkedPic(String url) {
-  final resolved = unwrapSinaUrl(url) ?? url;
-  if (!isImageLink(resolved)) return null;
-  return Pic(thumb: resolved, large: resolved);
+  final target = viewImageLinkTarget(url);
+  if (target == null) return null;
+  return Pic(thumb: target, large: target);
+}
+
+/// 无 Settings 注入（单测 / 独立预览）时两个开关都回退为开启。
+({bool autoExpand, bool lineBreaks}) _contentDisplaySettings(
+  BuildContext context,
+) {
+  try {
+    return context.select<Settings, ({bool autoExpand, bool lineBreaks})>(
+      (s) => (
+        autoExpand: s.autoExpandContent,
+        lineBreaks: s.repostChainLineBreaks,
+      ),
+    );
+  } on Object {
+    return (autoExpand: true, lineBreaks: true);
+  }
 }
 
 /// 点「查看图片」时该看哪几张：链接自己指向的那张优先，其次本条配图，
@@ -166,6 +181,8 @@ class StatusCard extends StatelessWidget {
     } on Object {
       // 独立预览 / 单测里可能没注入 Settings，回退默认卡片风格。
     }
+    final displaySettings = _contentDisplaySettings(context);
+    final autoExpand = displaySettings.autoExpand;
     final content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -197,7 +214,8 @@ class StatusCard extends StatelessWidget {
                   ? 6
                   : 8,
             ),
-            _CollapsibleWeiboText(
+            _StatusBody(
+              statusId: status.id,
               html: status.textHtml,
               segments: edge.segments,
               plainText: status.plainText,
@@ -209,7 +227,14 @@ class StatusCard extends StatelessWidget {
                 color: context.colorScheme.onSurface,
               ),
               collapsedMaxLines: detail ? 400 : 10,
-              collapsible: !detail,
+              collapsible: !detail && !autoExpand,
+              autoExpand: autoExpand,
+              repostLineBreaks: displaySettings.lineBreaks,
+              isLongText: status.isLongText,
+              existingPics: status.pics,
+              heroScope: status.id.isNotEmpty ? 's:${status.id}:view' : null,
+              inlineMaxVisible: detail ? null : 9,
+              onInlineOverflow: onOpen,
               onLink: onLink,
               onLinkSegment: onLink == null
                   ? null
@@ -223,6 +248,8 @@ class StatusCard extends StatelessWidget {
                       }
                       onLink?.call(url);
                     },
+              onImage: onImage,
+              onLongPressImage: onLongPressImage,
             ),
           ],
           if (translatedText != null && translatedText!.trim().isNotEmpty) ...[
@@ -489,6 +516,186 @@ class StatusCard extends StatelessWidget {
   }
 }
 
+/// 一条微博（主卡或转发块）的正文区：按开关懒拉截断长微博全文、内联「查看图片」
+/// 链接，并在需要时给 `//@某人` 引用分行；最后交给行数折叠容器渲染。
+class _StatusBody extends StatefulWidget {
+  const _StatusBody({
+    required this.statusId,
+    required this.html,
+    required this.segments,
+    required this.plainText,
+    required this.style,
+    required this.collapsedMaxLines,
+    required this.collapsible,
+    required this.autoExpand,
+    required this.repostLineBreaks,
+    required this.isLongText,
+    required this.existingPics,
+    this.onLink,
+    this.onLinkSegment,
+    this.onImage,
+    this.onLongPressImage,
+    this.heroScope,
+    this.inlineMaxVisible,
+    this.onInlineOverflow,
+  });
+
+  final String statusId;
+  final String html;
+  final List<WeiboSegment> segments;
+  final String plainText;
+  final TextStyle style;
+  final int collapsedMaxLines;
+  final bool collapsible;
+  final bool autoExpand;
+  final bool repostLineBreaks;
+  final bool isLongText;
+  final List<Pic> existingPics;
+  final ValueChanged<String>? onLink;
+  final void Function(String url, String text)? onLinkSegment;
+  final void Function(List<Pic> pics, int index)? onImage;
+  final void Function(List<Pic> pics, int index)? onLongPressImage;
+  final String? heroScope;
+  final int? inlineMaxVisible;
+  final VoidCallback? onInlineOverflow;
+
+  @override
+  State<_StatusBody> createState() => _StatusBodyState();
+}
+
+class _StatusBodyState extends State<_StatusBody> {
+  String? _longHtml;
+  String? _requestedId;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleLongTextFetch();
+  }
+
+  @override
+  void didUpdateWidget(covariant _StatusBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.statusId != widget.statusId ||
+        oldWidget.html != widget.html ||
+        oldWidget.isLongText != widget.isLongText) {
+      _longHtml = null;
+      _requestedId = null;
+    }
+    _scheduleLongTextFetch();
+  }
+
+  Repo? _maybeRepo() {
+    try {
+      return context.read<Repo>();
+    } on Object {
+      return null;
+    }
+  }
+
+  void _scheduleLongTextFetch() {
+    if (!widget.autoExpand || !widget.isLongText) return;
+    final id = widget.statusId.trim();
+    if (id.isEmpty || _requestedId == id) return;
+    _requestedId = id;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _requestedId != id || widget.statusId.trim() != id) {
+        return;
+      }
+      if (!widget.autoExpand || !widget.isLongText) {
+        _requestedId = null;
+        return;
+      }
+      final repo = _maybeRepo();
+      if (repo == null) return;
+      final content = await repo.longTextContent(id);
+      if (!mounted || _requestedId != id || widget.statusId.trim() != id) {
+        return;
+      }
+      if (content == null || content.trim().isEmpty) return;
+      setState(() => _longHtml = content);
+    });
+  }
+
+  String _urlKey(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('http://')) {
+      return 'https://${trimmed.substring('http://'.length)}';
+    }
+    return trimmed;
+  }
+
+  List<Pic> _inlinePics(List<String> urls) {
+    if (urls.isEmpty) return const [];
+    final seen = <String>{};
+    for (final pic in widget.existingPics) {
+      if (pic.large.trim().isNotEmpty) seen.add(_urlKey(pic.large));
+      if (pic.thumb.trim().isNotEmpty) seen.add(_urlKey(pic.thumb));
+    }
+    final out = <Pic>[];
+    for (final url in urls) {
+      final key = _urlKey(url);
+      if (key.isEmpty || !seen.add(key)) continue;
+      out.add(Pic(thumb: url, large: url));
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final useLong =
+        widget.autoExpand &&
+        _longHtml != null &&
+        _longHtml!.trim().isNotEmpty;
+    final effectiveHtml = useLong ? _longHtml! : widget.html;
+    var segments = useLong
+        ? splitEdgeSuperTopics(_longHtml!).segments
+        : widget.segments;
+    if (segments.isEmpty && effectiveHtml.isNotEmpty) {
+      segments = parseWeiboHtml(effectiveHtml);
+    }
+    var inlineUrls = const <String>[];
+    if (widget.autoExpand) {
+      final extracted = extractViewImageLinks(segments);
+      segments = extracted.segments;
+      inlineUrls = extracted.imageUrls;
+    }
+    if (widget.repostLineBreaks) {
+      segments = applyRepostChainLineBreaks(segments);
+    }
+    final inlinePics = _inlinePics(inlineUrls);
+    final effectivePlain = useLong
+        ? stripHtml(effectiveHtml)
+        : widget.plainText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _CollapsibleWeiboText(
+          html: effectiveHtml,
+          segments: segments,
+          plainText: effectivePlain,
+          style: widget.style,
+          collapsedMaxLines: widget.collapsedMaxLines,
+          collapsible: widget.collapsible,
+          onLink: widget.onLink,
+          onLinkSegment: widget.onLinkSegment,
+        ),
+        if (inlinePics.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          PicGrid(
+            pics: inlinePics,
+            heroScope: widget.heroScope,
+            maxVisible: widget.inlineMaxVisible,
+            onOverflowTap: widget.onInlineOverflow,
+            onOpen: widget.onImage,
+            onLongPress: widget.onLongPressImage,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// 超长正文折叠 / 展开容器：只在列表态启用，真实测量文字是否超过 [collapsedMaxLines]。
 class _CollapsibleWeiboText extends StatefulWidget {
   const _CollapsibleWeiboText({
@@ -542,7 +749,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
         html: widget.html,
         segments: widget.segments,
         style: widget.style,
-        maxLines: widget.collapsedMaxLines,
+        maxLines: 10000,
         onLink: widget.onLink,
         onLinkSegment: widget.onLinkSegment,
       );
@@ -571,7 +778,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
               html: widget.html,
               segments: widget.segments,
               style: widget.style,
-              maxLines: _expanded ? 400 : widget.collapsedMaxLines,
+              maxLines: _expanded ? 10000 : widget.collapsedMaxLines,
               onLink: widget.onLink,
               onLinkSegment: widget.onLinkSegment,
             ),
@@ -2870,6 +3077,10 @@ class RetweetBlock extends StatelessWidget {
       edge.superTopics,
       hiddenSuperTopicId,
     );
+    final displaySettings = _contentDisplaySettings(context);
+    final autoExpand = displaySettings.autoExpand;
+    final baseHeroScope =
+        heroScope ?? (status.id.isNotEmpty ? 'rt:${status.id}' : null);
     return GestureDetector(
       onTap: onOpen,
       behavior: HitTestBehavior.opaque,
@@ -2980,7 +3191,8 @@ class RetweetBlock extends StatelessWidget {
             ],
             if (edge.segments.isNotEmpty) ...[
               SizedBox(height: flat ? 2 : 4),
-              _CollapsibleWeiboText(
+              _StatusBody(
+                statusId: status.id,
                 html: status.textHtml,
                 segments: edge.segments,
                 plainText: status.plainText,
@@ -2994,7 +3206,16 @@ class RetweetBlock extends StatelessWidget {
                       : context.colorScheme.onSurfaceVariant,
                 ),
                 collapsedMaxLines: collapsible ? 6 : 400,
-                collapsible: collapsible,
+                collapsible: collapsible && !autoExpand,
+                autoExpand: autoExpand,
+                repostLineBreaks: displaySettings.lineBreaks,
+                isLongText: status.isLongText,
+                existingPics: status.pics,
+                heroScope: baseHeroScope == null
+                    ? null
+                    : '$baseHeroScope:view',
+                inlineMaxVisible: collapsible ? 9 : null,
+                onInlineOverflow: onOpen,
                 onLink: onLink,
                 onLinkSegment: onLink == null
                     ? null
@@ -3008,6 +3229,8 @@ class RetweetBlock extends StatelessWidget {
                         }
                         onLink?.call(url);
                       },
+                onImage: onImage,
+                onLongPressImage: onLongPressImage,
               ),
             ],
           if (status.media.isNotEmpty) ...[
