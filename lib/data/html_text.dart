@@ -539,6 +539,220 @@ List<WeiboSegment> applyRepostChainLineBreaks(List<WeiboSegment> segments) {
   return changed ? List<WeiboSegment>.unmodifiable(out) : segments;
 }
 
+/// 正文里可懒拉全文的截断层 id：来自 `statuses/extend?id=...` /
+/// `statuses/longtext?id=...` 链接里的 status id。纯文本「展开全文」没有对应
+/// id，不会出现在结果里，保持原样交给详情页。
+List<String> fetchableExpandLayerIds(List<WeiboSegment> segments) {
+  if (segments.isEmpty) return const [];
+  final ids = <String>[];
+  final seen = <String>{};
+  for (final seg in segments) {
+    if (seg is! WeiboLinkSegment || !isWeiboExpandLinkSegment(seg)) continue;
+    final id = weiboExpandLinkStatusId(seg.url);
+    if (id != null && seen.add(id)) ids.add(id);
+  }
+  return List<String>.unmodifiable(ids);
+}
+
+bool _isExpandLayerWhitespace(int code) =>
+    code == 0x20 ||
+    code == 0x09 ||
+    code == 0x0A ||
+    code == 0x0D ||
+    code == 0xA0;
+
+({int index, int offset}) _skipExpandLayerWhitespace(
+  List<WeiboSegment> segments,
+  int index,
+  int offset,
+) {
+  while (index < segments.length) {
+    final seg = segments[index];
+    if (seg is WeiboParagraphBreakSegment) {
+      index++;
+      offset = 0;
+      continue;
+    }
+    if (seg is WeiboTextSegment) {
+      final text = seg.text;
+      var next = offset.clamp(0, text.length);
+      while (next < text.length &&
+          _isExpandLayerWhitespace(text.codeUnitAt(next))) {
+        next++;
+      }
+      if (next < text.length) return (index: index, offset: next);
+      index++;
+      offset = 0;
+      continue;
+    }
+    if (seg is WeiboLinkSegment) {
+      if (offset < seg.text.length) return (index: index, offset: offset);
+      index++;
+      offset = 0;
+      continue;
+    }
+    return (index: index, offset: offset);
+  }
+  return (index: segments.length, offset: 0);
+}
+
+bool _expandLayerStartsWithMention(
+  List<WeiboSegment> segments,
+  ({int index, int offset}) start,
+) {
+  if (start.index >= segments.length) return false;
+  final seg = segments[start.index];
+  if (seg is WeiboParagraphBreakSegment) return false;
+  if (seg is WeiboLinkSegment) {
+    final rest = seg.text.substring(start.offset.clamp(0, seg.text.length));
+    return rest.trimLeft().startsWith('@');
+  }
+  if (seg is WeiboTextSegment) {
+    final rest = seg.text.substring(start.offset.clamp(0, seg.text.length));
+    return rest.trimLeft().startsWith('@');
+  }
+  return false;
+}
+
+({int index, int offset}) _layerStartBefore(
+  List<WeiboSegment> segments,
+  int expandIndex,
+) {
+  for (var j = expandIndex - 1; j >= 0; j--) {
+    final seg = segments[j];
+    if (seg is! WeiboTextSegment || seg is WeiboParagraphBreakSegment) continue;
+    final next = j + 1 < segments.length ? segments[j + 1] : null;
+    final markers = _repostMarkerIndices(
+      seg.text,
+      followedByMention: next != null && _isRepostMentionSegment(next),
+    );
+    if (markers.isEmpty) continue;
+    final pos = markers.last + 2;
+    if (pos >= seg.text.length) return (index: j + 1, offset: 0);
+    return (index: j, offset: pos);
+  }
+  return (index: 0, offset: 0);
+}
+
+({int index, int offset})? _findLayerAuthorColon(
+  List<WeiboSegment> segments,
+  ({int index, int offset}) start,
+) {
+  var index = start.index;
+  var offset = start.offset;
+  var scanned = 0;
+  while (index < segments.length && scanned < 80) {
+    final seg = segments[index];
+    if (seg is WeiboParagraphBreakSegment) return null;
+    if (seg is WeiboLinkSegment) {
+      if (offset < seg.text.length) {
+        scanned += seg.text.length - offset;
+      }
+      index++;
+      offset = 0;
+      continue;
+    }
+    if (seg is WeiboTextSegment) {
+      final text = seg.text;
+      for (var i = offset; i < text.length && scanned < 80; i++, scanned++) {
+        final code = text.codeUnitAt(i);
+        if (code == 0x0A || code == 0x0D) return null;
+        if (code == 0x3A || code == 0xFF1A) {
+          return (index: index, offset: i + 1);
+        }
+        if (code == 0x2F &&
+            i + 1 < text.length &&
+            text.codeUnitAt(i + 1) == 0x2F) {
+          return null;
+        }
+      }
+      index++;
+      offset = 0;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+({int index, int offset}) _expandLayerBodyStart(
+  List<WeiboSegment> segments,
+  int expandIndex,
+) {
+  final layerStart = _layerStartBefore(segments, expandIndex);
+  final contentStart = _skipExpandLayerWhitespace(
+    segments,
+    layerStart.index,
+    layerStart.offset,
+  );
+  if (!_expandLayerStartsWithMention(segments, contentStart)) {
+    return layerStart;
+  }
+  // `//@作者:正文`：保留 `@作者:` 前缀，只替换后面的截断正文。
+  return _findLayerAuthorColon(segments, contentStart) ?? layerStart;
+}
+
+List<WeiboSegment> _replaceExpandLayerRange(
+  List<WeiboSegment> segments,
+  ({int index, int offset}) start,
+  int endIndexInclusive,
+  List<WeiboSegment> replacement,
+) {
+  final out = <WeiboSegment>[];
+  for (var j = 0; j < start.index && j < segments.length; j++) {
+    out.add(segments[j]);
+  }
+  if (start.index < segments.length && start.offset > 0) {
+    final seg = segments[start.index];
+    if (seg is WeiboTextSegment) {
+      final prefix = seg.text.substring(
+        0,
+        start.offset.clamp(0, seg.text.length),
+      );
+      if (prefix.isNotEmpty) out.add(WeiboTextSegment(prefix));
+    }
+  }
+  out.addAll(replacement);
+  for (var j = endIndexInclusive + 1; j < segments.length; j++) {
+    out.add(segments[j]);
+  }
+  return out;
+}
+
+/// 把正文里带 status id 的截断层替换成懒拉回来的全文片段。
+///
+/// 只替换 `statuses/extend?id=...` / `statuses/longtext?id=...` 链接所在的
+/// 那一层正文（保留转发链里的 `@作者:` 前缀）；没有 id 的纯文本截断层不动。
+List<WeiboSegment> replaceExpandLayersWithLongText(
+  List<WeiboSegment> segments,
+  Map<String, String> longHtmlById,
+) {
+  if (segments.isEmpty || longHtmlById.isEmpty) return segments;
+  final targets = <({int index, String id, String content})>[];
+  for (var i = 0; i < segments.length; i++) {
+    final seg = segments[i];
+    if (seg is! WeiboLinkSegment || !isWeiboExpandLinkSegment(seg)) continue;
+    final id = weiboExpandLinkStatusId(seg.url);
+    if (id == null) continue;
+    final content = longHtmlById[id];
+    if (content == null || content.trim().isEmpty) continue;
+    targets.add((index: i, id: id, content: content));
+  }
+  if (targets.isEmpty) return segments;
+  var out = segments;
+  for (var t = targets.length - 1; t >= 0; t--) {
+    final target = targets[t];
+    if (target.index >= out.length) continue;
+    final seg = out[target.index];
+    if (seg is! WeiboLinkSegment || !isWeiboExpandLinkSegment(seg)) continue;
+    if (weiboExpandLinkStatusId(seg.url) != target.id) continue;
+    final bodyStart = _expandLayerBodyStart(out, target.index);
+    final replacement = parseWeiboHtml(target.content);
+    out = _replaceExpandLayerRange(out, bodyStart, target.index, replacement);
+  }
+  return List<WeiboSegment>.unmodifiable(out);
+}
+
 /// 将正文首尾连续的超话链接从片段列表中剥离出来（保留正文中间语义相关的超话提及）。
 ///
 /// 严格依赖 [WeiboLinkSegment.isSuperTopic]（即 `100808` + 32 位十六进制容器校验），
