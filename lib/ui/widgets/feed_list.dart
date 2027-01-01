@@ -1291,6 +1291,8 @@ class StatusListState extends State<StatusList> {
               onLongPress: allowLongPress
                   ? () => _openStatusActions(status)
                   : null,
+              selectable:
+                  widget.onLongPressStatus != null && !allowLongPressCopy,
             ),
         ],
     );

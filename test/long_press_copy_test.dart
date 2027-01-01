@@ -13,7 +13,9 @@ import 'package:hobo/ui/localizations.dart';
 import 'package:hobo/ui/pages/edit_history_page.dart';
 import 'package:hobo/ui/settings_index.dart';
 import 'package:hobo/ui/theme.dart';
+import 'package:hobo/ui/widgets/comment_tile.dart';
 import 'package:hobo/ui/widgets/feed_list.dart';
+import 'package:hobo/ui/widgets/status_card.dart';
 import 'package:hobo/ui/widgets/weibo_text.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -140,11 +142,15 @@ void main() {
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
 
+    expect(find.byType(SelectionArea), findsNothing);
+
     settings.applyLongPressCopy(false);
     await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsOneWidget);
     await tester.longPress(find.byType(WeiboText).first);
     await tester.pumpAndSettle();
     expect(find.textContaining('长按正文选中一段'), findsNothing);
+    expect(find.byType(TextSelectionMenu), findsOneWidget);
   });
 
   testWidgets('关闭长按复制后信息流长按不触发操作菜单，默认开启会触发', (tester) async {
@@ -167,15 +173,94 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsNothing);
     await tester.longPress(find.byType(WeiboText).first);
     await tester.pumpAndSettle();
     expect(longPresses, 1);
 
     settings.applyLongPressCopy(false);
     await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsOneWidget);
     await tester.longPress(find.byType(WeiboText).first);
     await tester.pumpAndSettle();
     expect(longPresses, 1);
+    expect(find.textContaining('长按正文选中一段'), findsNothing);
+    expect(find.byType(TextSelectionMenu), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('关闭长按复制后微博卡片和评论正文可进入文本选择', (tester) async {
+    settings.applyLongPressCopy(false);
+    const comment = Comment(
+      id: 'c1',
+      user: User(id: 'u1', name: '评论者'),
+      textHtml: '评论正文也可以长按选择',
+    );
+    await tester.pumpWidget(
+      host(
+        Center(
+          child: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const StatusCard(
+                  status: _status,
+                  showActions: false,
+                  selectable: true,
+                ),
+                CommentTile(comment: comment, selectable: true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsNWidgets(2));
+    await tester.longPress(find.byType(WeiboText).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextSelectionMenu), findsOneWidget);
+    expect(find.textContaining('长按正文选中一段'), findsNothing);
+  });
+
+  testWidgets('关闭长按复制后正文选择模式不影响链接点击', (tester) async {
+    settings.applyLongPressCopy(false);
+    String? linked;
+    var opened = 0;
+    const linkedStatus = Status(
+      id: 's2',
+      mid: 's2',
+      textHtml: "看 <a href='/n/小明'>@小明</a> 的微博",
+      createdAt: '',
+      source: '',
+      user: User(id: 'u1', name: '作者'),
+    );
+    final controller = FeedController(
+      (cursor, {required force}) async =>
+          const FeedPage([linkedStatus], null, hasMore: false),
+    );
+    await controller.ensureLoaded();
+
+    await tester.pumpWidget(
+      host(
+        StatusList(
+          controller: controller,
+          applyBlockFilter: false,
+          dockInset: false,
+          padding: const EdgeInsets.all(16),
+          onOpenStatus: (_) => opened++,
+          onLink: (url) => linked = url,
+          onLongPressStatus: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsOneWidget);
+    await tester.tapOnText(find.textRange.ofSubstring('@小明'));
+    await tester.pumpAndSettle();
+    expect(linked, '/n/小明');
+    expect(opened, 0);
     controller.dispose();
   });
 }

@@ -376,6 +376,7 @@ class _RepliesPageState extends State<RepliesPage> {
                 statusId: widget.statusId,
               )
             : null,
+        selectable: !allowLongPressCopy,
         onReply: () => _replyTo(reply),
         onLike: () => _likeComment(reply),
       );
@@ -417,6 +418,7 @@ class _RepliesPageState extends State<RepliesPage> {
                             statusId: widget.statusId,
                           )
                         : null,
+                    selectable: !allowLongPressCopy,
                     onReply: () => _replyTo(_root),
                     onLike: () => _likeComment(_root),
                   ),

@@ -18,11 +18,15 @@ class ProfileStatusGrid extends StatelessWidget {
     required this.statuses,
     required this.onOpen,
     this.onLongPress,
+    this.selectable = false,
   });
 
   final List<Status> statuses;
   final ValueChanged<Status> onOpen;
   final ValueChanged<Status>? onLongPress;
+
+  /// 关闭「长按复制」后，纯文字格子里的正文也允许拖选复制。
+  final bool selectable;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +57,7 @@ class ProfileStatusGrid extends StatelessWidget {
                 onLongPress: onLongPress == null
                     ? null
                     : () => onLongPress!(status),
+                selectable: selectable,
               );
             },
           ),
@@ -68,11 +73,13 @@ class _StatusTile extends StatelessWidget {
     required this.status,
     required this.onTap,
     this.onLongPress,
+    this.selectable = false,
   });
 
   final Status status;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final bool selectable;
 
   static const double _mediaHeight = 118;
 
@@ -94,7 +101,7 @@ class _StatusTile extends StatelessWidget {
     final scheme = context.colorScheme;
     final cover = _cover;
     final hasVideo = status.video != null || status.retweeted?.video != null;
-    return HoboCard(
+    final card = HoboCard(
       padding: EdgeInsets.zero,
       onPressed: onTap,
       onLongPress: onLongPress,
@@ -182,6 +189,7 @@ class _StatusTile extends StatelessWidget {
         ],
       ),
     );
+    return selectable ? SelectionArea(child: card) : card;
   }
 }
 

@@ -829,6 +829,7 @@ class _ProfilePageState extends State<ProfilePage>
         onLongPress: allowLongPressCopy
             ? () => showStatusActions(context, status)
             : null,
+        selectable: !allowLongPressCopy,
       ),
     );
   }
@@ -865,6 +866,7 @@ class _ProfilePageState extends State<ProfilePage>
           onLongPress: allowLongPressCopy
               ? (status) => showStatusActions(context, status)
               : null,
+          selectable: !allowLongPressCopy,
         )
       else
         SliverPadding(

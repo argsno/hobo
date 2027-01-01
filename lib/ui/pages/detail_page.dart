@@ -826,6 +826,7 @@ class _DetailPageState extends State<DetailPage> {
         onLongPress: allowLongPressCopy
             ? () => showHoboCopyDialog(context, statusCopyText(status))
             : null,
+        selectable: !allowLongPressCopy,
         onLink: (url) => handleLink(context, url),
         onEditHistory: () => openStatusEditHistory(context, status),
         onQuotedEditHistory: (quoted) => openStatusEditHistory(context, quoted),
@@ -1080,6 +1081,7 @@ class _DetailPageState extends State<DetailPage> {
                 statusId: status.id,
               )
             : null,
+        selectable: !allowLongPressCopy,
         // 「查看全部 N 条回复」展开这一层的全部回复。
         onOpenReplies: () => openReplies(
           context,
