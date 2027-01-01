@@ -402,7 +402,7 @@ void main() {
 
     testWidgets('列表超长正文出现「展开全文」并可切换为「收起」', (tester) async {
       // 默认已自动展开；这里关掉开关验证上游折叠行为仍可用。
-      settings.applyAutoExpandContent(false);
+      settings.applyAutoExpandText(false);
       final longText = List.generate(30, (i) => '这是一段非常长的微博正文内容第$i行。').join('');
       final status = Status(
         id: 'long1',

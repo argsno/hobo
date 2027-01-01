@@ -369,12 +369,21 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
                 ),
               ),
               HoboRow(
-                title: '自动展开长微博与图片',
-                subtitle: '长微博直接显示全文、「查看图片」直接显示图片',
+                title: '自动展开全文',
+                subtitle: '长微博直接显示全文，长正文不再折叠行数',
                 leading: const GlyphIcon(HoboGlyphs.list, size: 20),
                 trailing: Switch(
-                  value: settings.autoExpandContent,
-                  onChanged: settings.applyAutoExpandContent,
+                  value: settings.autoExpandText,
+                  onChanged: settings.applyAutoExpandText,
+                ),
+              ),
+              HoboRow(
+                title: '自动加载图片',
+                subtitle: '「查看图片」链接直接内联成图片',
+                leading: const GlyphIcon(HoboGlyphs.image, size: 20),
+                trailing: Switch(
+                  value: settings.autoLoadImages,
+                  onChanged: settings.applyAutoLoadImages,
                 ),
               ),
               HoboRow(

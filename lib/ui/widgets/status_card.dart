@@ -40,19 +40,24 @@ Pic? _linkedPic(String url) {
   return Pic(thumb: target, large: target);
 }
 
-/// 无 Settings 注入（单测 / 独立预览）时两个开关都回退为开启。
-({bool autoExpand, bool lineBreaks}) _contentDisplaySettings(
-  BuildContext context,
-) {
+typedef _ContentDisplaySettings = ({
+  bool autoExpandText,
+  bool autoLoadImages,
+  bool lineBreaks,
+});
+
+/// 无 Settings 注入（单测 / 独立预览）时各开关都回退为开启。
+_ContentDisplaySettings _contentDisplaySettings(BuildContext context) {
   try {
-    return context.select<Settings, ({bool autoExpand, bool lineBreaks})>(
+    return context.select<Settings, _ContentDisplaySettings>(
       (s) => (
-        autoExpand: s.autoExpandContent,
+        autoExpandText: s.autoExpandText,
+        autoLoadImages: s.autoLoadImages,
         lineBreaks: s.repostChainLineBreaks,
       ),
     );
   } on Object {
-    return (autoExpand: true, lineBreaks: true);
+    return (autoExpandText: true, autoLoadImages: true, lineBreaks: true);
   }
 }
 
@@ -187,7 +192,8 @@ class StatusCard extends StatelessWidget {
       // 独立预览 / 单测里可能没注入 Settings，回退默认卡片风格。
     }
     final displaySettings = _contentDisplaySettings(context);
-    final autoExpand = displaySettings.autoExpand;
+    final autoExpandText = displaySettings.autoExpandText;
+    final autoLoadImages = displaySettings.autoLoadImages;
     final content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -232,8 +238,9 @@ class StatusCard extends StatelessWidget {
                 color: context.colorScheme.onSurface,
               ),
               collapsedMaxLines: detail ? 400 : 10,
-              collapsible: !detail && !autoExpand,
-              autoExpand: autoExpand,
+              collapsible: !detail && !autoExpandText,
+              autoExpandText: autoExpandText,
+              autoLoadImages: autoLoadImages,
               repostLineBreaks: displaySettings.lineBreaks,
               isLongText: status.isLongText,
               existingPics: status.pics,
@@ -535,7 +542,8 @@ class _StatusBody extends StatefulWidget {
     required this.style,
     required this.collapsedMaxLines,
     required this.collapsible,
-    required this.autoExpand,
+    required this.autoExpandText,
+    required this.autoLoadImages,
     required this.repostLineBreaks,
     required this.isLongText,
     required this.existingPics,
@@ -555,7 +563,8 @@ class _StatusBody extends StatefulWidget {
   final TextStyle style;
   final int collapsedMaxLines;
   final bool collapsible;
-  final bool autoExpand;
+  final bool autoExpandText;
+  final bool autoLoadImages;
   final bool repostLineBreaks;
   final bool isLongText;
   final List<Pic> existingPics;
@@ -602,7 +611,7 @@ class _StatusBodyState extends State<_StatusBody> {
   }
 
   void _scheduleLongTextFetch() {
-    if (!widget.autoExpand || !widget.isLongText) return;
+    if (!widget.autoExpandText || !widget.isLongText) return;
     final id = widget.statusId.trim();
     if (id.isEmpty || _requestedId == id) return;
     _requestedId = id;
@@ -610,7 +619,7 @@ class _StatusBodyState extends State<_StatusBody> {
       if (!mounted || _requestedId != id || widget.statusId.trim() != id) {
         return;
       }
-      if (!widget.autoExpand || !widget.isLongText) {
+      if (!widget.autoExpandText || !widget.isLongText) {
         _requestedId = null;
         return;
       }
@@ -652,7 +661,7 @@ class _StatusBodyState extends State<_StatusBody> {
   @override
   Widget build(BuildContext context) {
     final useLong =
-        widget.autoExpand &&
+        widget.autoExpandText &&
         _longHtml != null &&
         _longHtml!.trim().isNotEmpty;
     final effectiveHtml = useLong ? _longHtml! : widget.html;
@@ -663,7 +672,7 @@ class _StatusBodyState extends State<_StatusBody> {
       segments = parseWeiboHtml(effectiveHtml);
     }
     var inlineUrls = const <String>[];
-    if (widget.autoExpand) {
+    if (widget.autoLoadImages) {
       final extracted = extractViewImageLinks(segments);
       segments = extracted.segments;
       inlineUrls = extracted.imageUrls;
@@ -685,7 +694,8 @@ class _StatusBodyState extends State<_StatusBody> {
           style: widget.style,
           collapsedMaxLines: widget.collapsedMaxLines,
           collapsible: widget.collapsible,
-          highlightExpandAffordance: !widget.autoExpand && widget.isLongText,
+          highlightExpandAffordance:
+              !widget.autoExpandText && widget.isLongText,
           onLink: widget.onLink,
           onLinkSegment: widget.onLinkSegment,
         ),
@@ -3091,7 +3101,8 @@ class RetweetBlock extends StatelessWidget {
       hiddenSuperTopicId,
     );
     final displaySettings = _contentDisplaySettings(context);
-    final autoExpand = displaySettings.autoExpand;
+    final autoExpandText = displaySettings.autoExpandText;
+    final autoLoadImages = displaySettings.autoLoadImages;
     final baseHeroScope =
         heroScope ?? (status.id.isNotEmpty ? 'rt:${status.id}' : null);
     return GestureDetector(
@@ -3219,8 +3230,9 @@ class RetweetBlock extends StatelessWidget {
                       : context.colorScheme.onSurfaceVariant,
                 ),
                 collapsedMaxLines: collapsible ? 6 : 400,
-                collapsible: collapsible && !autoExpand,
-                autoExpand: autoExpand,
+                collapsible: collapsible && !autoExpandText,
+                autoExpandText: autoExpandText,
+                autoLoadImages: autoLoadImages,
                 repostLineBreaks: displaySettings.lineBreaks,
                 isLongText: status.isLongText,
                 existingPics: status.pics,

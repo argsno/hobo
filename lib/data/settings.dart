@@ -578,9 +578,11 @@ class Settings extends ChangeNotifier {
   NotifyInterval _notifyInterval = NotifyInterval.fifteen;
   bool _reverseBrowse = false;
 
-  /// 自动展开长微博与「查看图片」链接：列表不再折叠行数，截断长文自动拉全文，
-  /// 「查看图片」链接直接内联成图片。
-  bool _autoExpandContent = true;
+  /// 自动展开全文：列表不再折叠行数，截断长文自动拉全文。
+  bool _autoExpandText = true;
+
+  /// 自动加载图片：正文里的「查看图片」链接直接内联成图片。
+  bool _autoLoadImages = true;
 
   /// 长按复制：关闭后长按正文 / 评论 / 微博卡片等复制类手势不再触发。
   bool _longPressCopy = true;
@@ -625,6 +627,14 @@ class Settings extends ChangeNotifier {
       return _prefs.getBool(key) ?? fallback;
     } on Object {
       return fallback;
+    }
+  }
+
+  bool? _readBoolOrNull(String key) {
+    try {
+      return _prefs.getBool(key);
+    } on Object {
+      return null;
     }
   }
 
@@ -885,7 +895,21 @@ class Settings extends ChangeNotifier {
       _readIntOrNull('notify_interval'),
     );
     _reverseBrowse = _readBool('reverse_browse', false);
-    _autoExpandContent = _readBool('auto_expand_content', true);
+    // 旧版把「自动展开全文」和「自动加载图片」合并成一个开关；升级时用旧值
+    // 作为两个新开关的初始值，用户关过旧开关的，两个都关。已有新键优先。
+    final legacyAutoExpand = _readBoolOrNull('auto_expand_content');
+    final storedAutoExpandText = _readBoolOrNull('auto_expand_text');
+    final storedAutoLoadImages = _readBoolOrNull('auto_load_images');
+    _autoExpandText = storedAutoExpandText ?? legacyAutoExpand ?? true;
+    _autoLoadImages = storedAutoLoadImages ?? legacyAutoExpand ?? true;
+    if (legacyAutoExpand != null) {
+      if (storedAutoExpandText == null) {
+        _prefs.setBool('auto_expand_text', _autoExpandText);
+      }
+      if (storedAutoLoadImages == null) {
+        _prefs.setBool('auto_load_images', _autoLoadImages);
+      }
+    }
     _longPressCopy = _readBool('long_press_copy', true);
     _repostChainLineBreaks = _readBool('repost_chain_line_breaks', true);
     _communityGroupPromptSeen = _readBool(
@@ -1127,7 +1151,8 @@ class Settings extends ChangeNotifier {
   bool get notifyBanner => _notifyBanner;
   NotifyInterval get notifyInterval => _notifyInterval;
   bool get reverseBrowse => _reverseBrowse;
-  bool get autoExpandContent => _autoExpandContent;
+  bool get autoExpandText => _autoExpandText;
+  bool get autoLoadImages => _autoLoadImages;
   bool get longPressCopy => _longPressCopy;
   bool get repostChainLineBreaks => _repostChainLineBreaks;
   bool get communityGroupPromptSeen => _communityGroupPromptSeen;
@@ -1755,10 +1780,17 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
-  void applyAutoExpandContent(bool value) {
-    if (_autoExpandContent == value) return;
-    _autoExpandContent = value;
-    _prefs.setBool('auto_expand_content', value);
+  void applyAutoExpandText(bool value) {
+    if (_autoExpandText == value) return;
+    _autoExpandText = value;
+    _prefs.setBool('auto_expand_text', value);
+    notifyListeners();
+  }
+
+  void applyAutoLoadImages(bool value) {
+    if (_autoLoadImages == value) return;
+    _autoLoadImages = value;
+    _prefs.setBool('auto_load_images', value);
     notifyListeners();
   }
 
