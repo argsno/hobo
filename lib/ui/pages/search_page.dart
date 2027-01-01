@@ -106,6 +106,9 @@ class _SearchPageState extends State<SearchPage>
   /// 系统键盘是否曾经弹起：它落下而搜索框还开着，就是系统返回收起了键盘。
   bool _keyboardWasVisible = false;
 
+  /// 提交搜索时会主动 unfocus 让键盘落下；这次收起不能当成系统返回而把搜索框清空。
+  bool _ignoreNextKeyboardHide = false;
+
   /// 发现页两个列表的滚动显隐累计位移；方向反转或到达顶部时清零。
   double _discoverScrollAccum = 0;
   double _hotLastPixels = 0;
@@ -180,10 +183,15 @@ class _SearchPageState extends State<SearchPage>
           (MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0) > 0;
       if (visible) {
         _keyboardWasVisible = true;
+        _ignoreNextKeyboardHide = false;
         return;
       }
       if (!_keyboardWasVisible) return;
       _keyboardWasVisible = false;
+      if (_ignoreNextKeyboardHide) {
+        _ignoreNextKeyboardHide = false;
+        return;
+      }
       if (_searchOpen && !_collapsing) _collapseSearch();
     });
   }
@@ -296,6 +304,7 @@ class _SearchPageState extends State<SearchPage>
     _setChromeHidden(false);
     _debounce?.cancel();
     _suggestSeq++;
+    _ignoreNextKeyboardHide = false;
     _focus.unfocus();
     _updatingInput = true;
     _input.clear();
@@ -425,6 +434,10 @@ class _SearchPageState extends State<SearchPage>
       ..text = query
       ..selection = TextSelection.collapsed(offset: query.length);
     _updatingInput = false;
+    // 提交后收起键盘是为了展示结果页；随后的键盘落下事件不能当成返回而把结果清掉。
+    // 键盘按下搜索键时 TextField 会先于 onSubmitted 触发 unfocus，所以这里无条件忽略
+    // 下一次隐藏事件（下一次键盘弹出时会自动复位，不会误吞之后真正的返回收起）。
+    _ignoreNextKeyboardHide = true;
     _focus.unfocus();
     context.read<Settings>().pushSearchHistory(query);
     _feed?.dispose();
