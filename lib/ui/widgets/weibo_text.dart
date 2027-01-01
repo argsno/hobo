@@ -89,6 +89,8 @@ class _WeiboTextState extends State<WeiboText> {
     final base = MediaQuery.textScalerOf(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final fontSize = style.fontSize ?? 15;
+    // 段间距空行占正文行高的约 45%，视觉上约半行，比整空行紧凑。
+    final paragraphBreakHeight = (style.height ?? 1.2) * 0.45;
     final emojiSize = base.scale(fontSize) * 1.02;
     final emojiCacheWidth = (emojiSize * dpr).round().clamp(32, 128);
     final spans = <InlineSpan>[];
@@ -106,6 +108,13 @@ class _WeiboTextState extends State<WeiboText> {
     for (var i = 0; i < segments.length; i++) {
       final segment = segments[i];
       switch (segment) {
+        case WeiboParagraphBreakSegment():
+          spans.add(
+            TextSpan(
+              text: weiboParagraphBreakText,
+              style: TextStyle(height: paragraphBreakHeight),
+            ),
+          );
         case WeiboTextSegment(:final text):
           if (highlightExpandAffordance && i == trailingIndex) {
             final split = splitTrailingExpandAffordance(text);

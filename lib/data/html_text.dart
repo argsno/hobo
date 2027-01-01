@@ -38,6 +38,15 @@ class WeiboEmojiSegment extends WeiboSegment {
   final String url;
 }
 
+/// 转发链各层之间的段间距：纯文本等价两个换行，渲染时可单独缩小空行行高。
+/// 只携带普通换行符，文本选择与复制不会带入占位或控制字符。
+class WeiboParagraphBreakSegment extends WeiboTextSegment {
+  const WeiboParagraphBreakSegment() : super(weiboParagraphBreakText);
+}
+
+/// [WeiboParagraphBreakSegment] 对应的纯文本内容。
+const weiboParagraphBreakText = '\n\n';
+
 final _token = RegExp(
   r'''<a\b([^>]*)>([\s\S]*?)</a>|<img\b([^>]*)>|</?([a-zA-Z][\w-]*)\b[^>]*>''',
   caseSensitive: false,
@@ -54,6 +63,8 @@ final _doubleEncodedNumeric = RegExp(r'&amp;#(\d+);');
 final _namedEntity = RegExp(r'&(\w+);');
 final _trailingLineSpaces = RegExp(r'[ \t]+\n');
 final _excessNewlines = RegExp(r'\n{3,}');
+final _trailingParagraphWhitespace = RegExp(r'[ \t\n]+$');
+final _urlSchemePrefix = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:$');
 
 const _parseCacheCapacity = 512;
 final LinkedHashMap<String, List<WeiboSegment>> _parseCache =
@@ -424,26 +435,18 @@ bool _isRepostMarkerAt(String text, int index) {
     tokenStart--;
   }
   final prefix = text.substring(tokenStart, index);
-  if (prefix.endsWith(':')) return false;
   if (prefix.contains('://')) return false;
+  // `@作者://@下一层` 的冒号是转发层分隔符（含全角 `：` 与冒号后空格），
+  // 不能一律当成 URL；只有 `http:` 这类协议前缀才排除。
+  if (_urlSchemePrefix.hasMatch(prefix)) return false;
   return true;
 }
 
-int _trailingNewlineCount(String text) {
-  var count = 0;
-  for (var i = text.length - 1; i >= 0 && text.codeUnitAt(i) == 0x0A; i--) {
-    count++;
-  }
-  return count;
-}
-
-String _applyLineBreaksToText(
+List<int> _repostMarkerIndices(
   String text, {
   required bool followedByMention,
-  required bool hasPriorContent,
-  required int priorTrailingNewlines,
 }) {
-  if (!text.contains('//')) return text;
+  if (!text.contains('//')) return const [];
   final markers = <int>[];
   for (var i = 0; i + 1 < text.length; i++) {
     if (text.codeUnitAt(i) != 0x2F || text.codeUnitAt(i + 1) != 0x2F) {
@@ -457,69 +460,80 @@ String _applyLineBreaksToText(
     if (!_isRepostMarkerAt(text, i)) continue;
     markers.add(i);
   }
-  if (markers.isEmpty) return text;
-
-  final buffer = StringBuffer();
-  var cursor = 0;
-  var hasContent = hasPriorContent;
-  var trailingNewlines = priorTrailingNewlines;
-  for (final index in markers) {
-    if (index < cursor) continue;
-    final chunk = text.substring(cursor, index);
-    final trimmed = chunk.replaceFirst(RegExp(r'\n+$'), '');
-    final hasContentBeforeMarker = hasContent || trimmed.trim().isNotEmpty;
-    if (hasContentBeforeMarker) {
-      // 段落之间空一行：恰好两个换行符，避免连续多个空行。
-      if (trimmed.isNotEmpty) {
-        buffer.write(trimmed);
-        trailingNewlines = 0;
-      }
-      final missing = 2 - trailingNewlines;
-      if (missing > 0) {
-        buffer.write('\n' * missing);
-      }
-      trailingNewlines = 2;
-    } else {
-      buffer.write(chunk);
-      trailingNewlines = _trailingNewlineCount(chunk);
-    }
-    hasContent = hasContentBeforeMarker;
-    cursor = index + 2;
-  }
-  buffer.write(text.substring(cursor));
-  return buffer.toString();
+  return markers;
 }
 
 /// 把正文里每个 `//@某人` 引用段挪到新行开头并去掉 `//`，只留 `@某人` 开头；
-/// 段落之间（含正文与第一层引用之间）空一行分隔。只动纯文本片段与 `@` 链接前
-/// 的 `//`，不改 `@` 链接本身、表情、话题与其它链接。开头不产生空行，已有
-/// 空行不重复叠加；URL 里的 `//` 与普通 `//` 不误伤。
+/// 段落之间（含正文与第一层引用之间）插入 [WeiboParagraphBreakSegment] 控制间距。
+/// 只动纯文本片段与 `@` 链接前的 `//`，不改 `@` 链接本身、表情、话题与其它链接。
+/// 开头不产生空行，已有空行不重复叠加；URL 里的 `//` 与普通 `//` 不误伤。
 List<WeiboSegment> applyRepostChainLineBreaks(List<WeiboSegment> segments) {
   if (segments.isEmpty) return segments;
   final out = <WeiboSegment>[];
   var changed = false;
   var hasContent = false;
-  var priorTrailingNewlines = 0;
+
+  void appendParagraphBreak() {
+    while (out.isNotEmpty) {
+      final last = out.last;
+      if (last is WeiboParagraphBreakSegment) break;
+      if (last is! WeiboTextSegment) break;
+      final trimmed = last.text.replaceFirst(_trailingParagraphWhitespace, '');
+      if (trimmed.isEmpty) {
+        out.removeLast();
+        continue;
+      }
+      if (trimmed != last.text) {
+        out[out.length - 1] = WeiboTextSegment(trimmed);
+      }
+      break;
+    }
+    if (out.isEmpty || out.last is WeiboParagraphBreakSegment) return;
+    out.add(const WeiboParagraphBreakSegment());
+  }
+
   for (var i = 0; i < segments.length; i++) {
     final segment = segments[i];
     final next = i + 1 < segments.length ? segments[i + 1] : null;
-    if (segment is WeiboTextSegment) {
-      final transformed = _applyLineBreaksToText(
-        segment.text,
-        followedByMention: next != null && _isRepostMentionSegment(next),
-        hasPriorContent: hasContent,
-        priorTrailingNewlines: priorTrailingNewlines,
-      );
-      if (transformed != segment.text) changed = true;
-      if (transformed.isNotEmpty) {
-        out.add(WeiboTextSegment(transformed));
-        hasContent = true;
-        priorTrailingNewlines = _trailingNewlineCount(transformed);
-      }
-    } else {
+    if (segment is! WeiboTextSegment) {
       out.add(segment);
       hasContent = true;
-      priorTrailingNewlines = 0;
+      continue;
+    }
+    final markers = _repostMarkerIndices(
+      segment.text,
+      followedByMention: next != null && _isRepostMentionSegment(next),
+    );
+    if (markers.isEmpty) {
+      if (segment.text.isNotEmpty) {
+        out.add(segment);
+        hasContent = true;
+      }
+      continue;
+    }
+    changed = true;
+    var cursor = 0;
+    for (final index in markers) {
+      if (index < cursor) continue;
+      final chunk = segment.text.substring(cursor, index);
+      final trimmed = chunk.replaceFirst(_trailingParagraphWhitespace, '');
+      final hasContentBeforeMarker = hasContent || trimmed.trim().isNotEmpty;
+      if (hasContentBeforeMarker) {
+        if (trimmed.isNotEmpty) {
+          out.add(WeiboTextSegment(trimmed));
+          hasContent = true;
+        }
+        appendParagraphBreak();
+      } else if (chunk.isNotEmpty) {
+        out.add(WeiboTextSegment(chunk));
+        if (chunk.trim().isNotEmpty) hasContent = true;
+      }
+      cursor = index + 2;
+    }
+    final remainder = segment.text.substring(cursor);
+    if (remainder.isNotEmpty) {
+      out.add(WeiboTextSegment(remainder));
+      if (remainder.trim().isNotEmpty) hasContent = true;
     }
   }
   return changed ? List<WeiboSegment>.unmodifiable(out) : segments;
