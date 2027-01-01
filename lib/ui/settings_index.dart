@@ -380,10 +380,17 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     onOpen: openSettingsBrowse,
   ),
   SettingsSearchEntry(
-    title: '自动展开长微博与图片',
+    title: '自动展开全文',
     section: '浏览与显示',
-    subtitle: '长微博直接显示全文、「查看图片」直接显示图片',
-    keywords: ['zd', 'zk', 'wb', 'tp', '自动展开', '长微博', '全文', '查看图片', '图片'],
+    subtitle: '长微博直接显示全文，长正文不再折叠行数',
+    keywords: ['zd', 'zk', 'qw', 'wb', '自动展开', '长微博', '全文', '展开', '行数', '折叠'],
+    onOpen: openSettingsBrowse,
+  ),
+  SettingsSearchEntry(
+    title: '自动加载图片',
+    section: '浏览与显示',
+    subtitle: '「查看图片」链接直接内联成图片',
+    keywords: ['zd', 'jz', 'tp', '自动加载', '查看图片', '图片', '内联', '加载图片'],
     onOpen: openSettingsBrowse,
   ),
   SettingsSearchEntry(

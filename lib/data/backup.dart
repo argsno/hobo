@@ -118,7 +118,8 @@ String exportBackupJson({
     'notify_banner': settings.notifyBanner,
     'notify_interval': settings.notifyInterval.minutes,
     'reverse_browse': settings.reverseBrowse,
-    'auto_expand_content': settings.autoExpandContent,
+    'auto_expand_text': settings.autoExpandText,
+    'auto_load_images': settings.autoLoadImages,
     'long_press_copy': settings.longPressCopy,
     'repost_chain_line_breaks': settings.repostChainLineBreaks,
     'image_browse_quality': settings.imageBrowseQuality.key,
@@ -499,9 +500,15 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   }
   final reverseBrowse = asBool('reverse_browse');
   if (reverseBrowse != null) settings.applyReverseBrowse(reverseBrowse);
-  final autoExpandContent = asBool('auto_expand_content');
-  if (autoExpandContent != null) {
-    settings.applyAutoExpandContent(autoExpandContent);
+  // 新备份有两个独立开关；旧备份只有 auto_expand_content，导入时同时落到两个开关。
+  final legacyAutoExpand = asBool('auto_expand_content');
+  final autoExpandText = asBool('auto_expand_text') ?? legacyAutoExpand;
+  if (autoExpandText != null) {
+    settings.applyAutoExpandText(autoExpandText);
+  }
+  final autoLoadImages = asBool('auto_load_images') ?? legacyAutoExpand;
+  if (autoLoadImages != null) {
+    settings.applyAutoLoadImages(autoLoadImages);
   }
   final longPressCopy = asBool('long_press_copy');
   if (longPressCopy != null) {

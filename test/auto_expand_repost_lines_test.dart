@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -48,6 +49,25 @@ String _segmentsText(List<WeiboSegment>? segments) {
         },
       )
       .join();
+}
+
+Color? _spanColorFor(InlineSpan root, String text) {
+  Color? found;
+  void visit(InlineSpan span, Color? inherited) {
+    if (span is! TextSpan) return;
+    final color = span.style?.color ?? inherited;
+    if (span.text == text) {
+      found = color;
+      return;
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, color);
+      if (found != null) return;
+    }
+  }
+
+  visit(root, null);
+  return found;
 }
 
 Status _longStatus({bool longText = false}) {
@@ -132,7 +152,7 @@ void main() {
       final bodyText = tester.widget<WeiboText>(find.byType(WeiboText).first);
       expect(bodyText.maxLines, greaterThan(10));
 
-      settings.applyAutoExpandContent(false);
+      settings.applyAutoExpandText(false);
       await tester.pumpWidget(host(scrollCard(StatusCard(status: status))));
       await tester.pumpAndSettle();
       expect(find.text('展开全文'), findsOneWidget);
@@ -256,8 +276,8 @@ void main() {
       repo.dispose();
     });
 
-    testWidgets('关开关时不拉全文，保持截断版正文', (tester) async {
-      settings.applyAutoExpandContent(false);
+    testWidgets('关自动展开全文时不拉全文，保持截断版正文', (tester) async {
+      settings.applyAutoExpandText(false);
       final truncated = Status.from({
         'id': '2004',
         'mid': '2004',
@@ -303,6 +323,201 @@ void main() {
         find.textContaining('截断版正文', findRichText: true),
         findsOneWidget,
       );
+    });
+  });
+
+  group('自动展开全文与自动加载图片相互独立', () {
+    const href =
+        'https://weibo.cn/sinaurl?u=https%3A%2F%2Fwx3.sinaimg.cn%2Flarge%2F'
+        '005F1trVly1ij8dip16lcj30u618pkdz.jpg';
+
+    testWidgets('只关全文展开：不拉全文但查看图片仍内联', (tester) async {
+      settings.applyAutoExpandText(false);
+      expect(settings.autoLoadImages, isTrue);
+      final truncated = Status.from({
+        'id': '2101',
+        'mid': '2101',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        content: '<p>不应出现的完整正文</p>',
+      );
+      final picture = Status.from({
+        'id': '2102',
+        'mid': '2102',
+        'text': '看这张 <a href="$href">查看图片</a>',
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(
+          ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              SizedBox(width: 380, child: StatusCard(status: truncated)),
+              SizedBox(
+                width: 380,
+                child: StatusCard(status: picture, onImage: (_, _) {}),
+              ),
+            ],
+          ),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 0);
+      expect(
+        find.textContaining('不应出现的完整正文', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byType(PicGrid), findsOneWidget);
+      expect(find.textContaining('查看图片', findRichText: true), findsNothing);
+      repo.dispose();
+    });
+
+    testWidgets('只关图片加载：仍拉全文但查看图片链接保持原样', (tester) async {
+      settings.applyAutoLoadImages(false);
+      expect(settings.autoExpandText, isTrue);
+      final truncated = Status.from({
+        'id': '2201',
+        'mid': '2201',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        content: '<p>拉回来的完整正文内容</p>',
+      );
+      final picture = Status.from({
+        'id': '2202',
+        'mid': '2202',
+        'text': '看这张 <a href="$href">查看图片</a>',
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(
+          ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              SizedBox(width: 380, child: StatusCard(status: truncated)),
+              SizedBox(
+                width: 380,
+                child: StatusCard(status: picture, onImage: (_, _) {}),
+              ),
+            ],
+          ),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 1);
+      expect(
+        find.textContaining('拉回来的完整正文内容', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byType(PicGrid), findsNothing);
+      expect(
+        find.textContaining('查看图片', findRichText: true),
+        findsOneWidget,
+      );
+      repo.dispose();
+    });
+  });
+
+  group('手动展开界面的展开链接统一蓝色', () {
+    test('只识别末尾且带边界的展开字样与 extend 链接', () {
+      final split = splitTrailingExpandAffordance('截断版正文…全文');
+      expect(split.body, '截断版正文…');
+      expect(split.suffix, '全文');
+      expect(splitTrailingExpandAffordance('欢迎展开').suffix, isEmpty);
+      expect(splitTrailingExpandAffordance('请展开全文看看').suffix, isEmpty);
+      expect(splitTrailingExpandAffordance('正文 展开').suffix, '展开');
+
+      expect(
+        isWeiboExpandLinkSegment(
+          const WeiboLinkSegment(
+            text: '展开',
+            url: 'https://m.weibo.cn/statuses/extend?id=1',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isWeiboExpandLinkSegment(
+          const WeiboLinkSegment(text: '展开', url: 'https://example.com/a'),
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('关闭自动展开时正文末尾「全文」渲染为 primary 蓝色', (tester) async {
+      settings.applyAutoExpandText(false);
+      final status = Status.from({
+        'id': '2301',
+        'mid': '2301',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status))),
+      );
+      await tester.pumpAndSettle();
+
+      final hostContext = tester.element(find.byType(WeiboText).first);
+      final scheme = hostContext.colorScheme;
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(_spanColorFor(rich.text, '全文'), scheme.primary);
+      expect(_spanColorFor(rich.text, '截断版正文…'), scheme.onSurface);
+    });
+
+    testWidgets('正文里的「展开」二字与普通链接不被误染', (tester) async {
+      settings.applyAutoExpandText(false);
+      final status = Status.from({
+        'id': '2302',
+        'mid': '2302',
+        'text': '欢迎展开 <a href="https://example.com/a">展开</a>…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status))),
+      );
+      await tester.pumpAndSettle();
+
+      final hostContext = tester.element(find.byType(WeiboText).first);
+      final scheme = hostContext.colorScheme;
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(_spanColorFor(rich.text, '欢迎展开 '), scheme.onSurface);
+      // 普通链接仍走 linkColor，不会被当成展开链接特判。
+      expect(_spanColorFor(rich.text, '展开'), scheme.primary);
+      expect(_spanColorFor(rich.text, '…'), scheme.onSurface);
+      expect(_spanColorFor(rich.text, '全文'), scheme.primary);
     });
   });
 
@@ -397,8 +612,8 @@ void main() {
       expect(find.textContaining('查看图片', findRichText: true), findsNothing);
     });
 
-    testWidgets('关开关后查看图片链接保持原样可点', (tester) async {
-      settings.applyAutoExpandContent(false);
+    testWidgets('关自动加载图片后查看图片链接保持原样可点', (tester) async {
+      settings.applyAutoLoadImages(false);
       final status = Status.from({
         'id': '3003',
         'mid': '3003',
@@ -531,27 +746,58 @@ void main() {
     });
   });
 
-  group('设置默认值、持久化与备份往返', () {
-    test('两个开关默认开启并持久化', () async {
-      expect(settings.autoExpandContent, isTrue);
+  group('设置默认值、持久化、迁移与备份往返', () {
+    test('三个开关默认开启并分别持久化', () async {
+      expect(settings.autoExpandText, isTrue);
+      expect(settings.autoLoadImages, isTrue);
       expect(settings.repostChainLineBreaks, isTrue);
 
       settings
-        ..applyAutoExpandContent(false)
+        ..applyAutoExpandText(false)
+        ..applyAutoLoadImages(false)
         ..applyRepostChainLineBreaks(false);
-      expect(settings.autoExpandContent, isFalse);
+      expect(settings.autoExpandText, isFalse);
+      expect(settings.autoLoadImages, isFalse);
       expect(settings.repostChainLineBreaks, isFalse);
-      expect(settingsIndexHasTitle('自动展开长微博与图片'), isTrue);
+      expect(settingsIndexHasTitle('自动展开全文'), isTrue);
+      expect(settingsIndexHasTitle('自动加载图片'), isTrue);
       expect(settingsIndexHasTitle('转发引用分行'), isTrue);
 
       final reloaded = Settings(await SharedPreferences.getInstance());
-      expect(reloaded.autoExpandContent, isFalse);
+      expect(reloaded.autoExpandText, isFalse);
+      expect(reloaded.autoLoadImages, isFalse);
       expect(reloaded.repostChainLineBreaks, isFalse);
+    });
+
+    test('旧 auto_expand_content 关闭时迁移为两个新开关都关闭', () async {
+      SharedPreferences.setMockInitialValues({'auto_expand_content': false});
+      final prefs = await SharedPreferences.getInstance();
+      final migrated = Settings(prefs);
+      expect(migrated.autoExpandText, isFalse);
+      expect(migrated.autoLoadImages, isFalse);
+      expect(prefs.getBool('auto_expand_text'), isFalse);
+      expect(prefs.getBool('auto_load_images'), isFalse);
+
+      // 旧值为开启时两个新开关都开启。
+      SharedPreferences.setMockInitialValues({'auto_expand_content': true});
+      final migratedOn = Settings(await SharedPreferences.getInstance());
+      expect(migratedOn.autoExpandText, isTrue);
+      expect(migratedOn.autoLoadImages, isTrue);
+
+      // 已写入的新键优先于旧键，两个开关后续可以分别变化。
+      SharedPreferences.setMockInitialValues({
+        'auto_expand_content': false,
+        'auto_expand_text': true,
+      });
+      final partial = Settings(await SharedPreferences.getInstance());
+      expect(partial.autoExpandText, isTrue);
+      expect(partial.autoLoadImages, isFalse);
     });
 
     test('backup 导出导入保留两个开关', () async {
       settings
-        ..applyAutoExpandContent(false)
+        ..applyAutoExpandText(false)
+        ..applyAutoLoadImages(false)
         ..applyRepostChainLineBreaks(false);
       final block = BlockList(store, settings);
       final raw = exportBackupJson(
@@ -563,7 +809,8 @@ void main() {
 
       SharedPreferences.setMockInitialValues({});
       final settingsB = Settings(await SharedPreferences.getInstance());
-      expect(settingsB.autoExpandContent, isTrue);
+      expect(settingsB.autoExpandText, isTrue);
+      expect(settingsB.autoLoadImages, isTrue);
       expect(settingsB.repostChainLineBreaks, isTrue);
       final blockB = BlockList(store, settingsB);
       applyBackupJson(
@@ -573,10 +820,60 @@ void main() {
         store: store,
         followTags: tags,
       );
-      expect(settingsB.autoExpandContent, isFalse);
+      expect(settingsB.autoExpandText, isFalse);
+      expect(settingsB.autoLoadImages, isFalse);
       expect(settingsB.repostChainLineBreaks, isFalse);
       block.dispose();
       blockB.dispose();
+    });
+
+    test('旧备份 auto_expand_content 导入时同时落到两个开关', () async {
+      final block = BlockList(store, settings);
+      final raw = exportBackupJson(
+        settings: settings,
+        blockList: block,
+        store: store,
+        followTags: tags,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final settingsMap = decoded['settings'] as Map<String, dynamic>;
+      settingsMap.remove('auto_expand_text');
+      settingsMap.remove('auto_load_images');
+      settingsMap['auto_expand_content'] = false;
+      decoded['settings'] = settingsMap;
+
+      SharedPreferences.setMockInitialValues({});
+      final settingsB = Settings(await SharedPreferences.getInstance());
+      final blockB = BlockList(store, settingsB);
+      applyBackupJson(
+        jsonEncode(decoded),
+        settings: settingsB,
+        blockList: blockB,
+        store: store,
+        followTags: tags,
+      );
+      expect(settingsB.autoExpandText, isFalse);
+      expect(settingsB.autoLoadImages, isFalse);
+      block.dispose();
+      blockB.dispose();
+    });
+
+    test('新备份分别保留两个开关的不同取值', () async {
+      settings
+        ..applyAutoExpandText(false)
+        ..applyAutoLoadImages(true);
+      final block = BlockList(store, settings);
+      final raw = exportBackupJson(
+        settings: settings,
+        blockList: block,
+        store: store,
+        followTags: tags,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final settingsMap = decoded['settings'] as Map<String, dynamic>;
+      expect(settingsMap['auto_expand_text'], isFalse);
+      expect(settingsMap['auto_load_images'], isTrue);
+      block.dispose();
     });
   });
 }

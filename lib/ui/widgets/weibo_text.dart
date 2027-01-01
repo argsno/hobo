@@ -17,6 +17,7 @@ class WeiboText extends StatefulWidget {
     this.segments,
     this.style,
     this.maxLines = 200,
+    this.highlightExpandAffordance = false,
     this.onLink,
     this.onLinkSegment,
     this.linkColor,
@@ -29,6 +30,10 @@ class WeiboText extends StatefulWidget {
   final List<WeiboSegment>? segments;
   final TextStyle? style;
   final int maxLines;
+
+  /// 手动展开界面下，把接口截断长微博末尾的「展开 / 全文」字样和链接染成主色，
+  /// 与折叠容器自带的蓝色「展开全文」按钮统一。
+  final bool highlightExpandAffordance;
   final ValueChanged<String>? onLink;
 
   /// 需要链接文字时用这个（「查看图片」要直接进看图页）；给了它就不再走 [onLink]。
@@ -47,7 +52,9 @@ class _WeiboTextState extends State<WeiboText> {
   TextStyle? _builtStyle;
   int? _builtMaxLines;
   Color? _builtLinkColor;
+  Color? _builtExpandColor;
   bool? _builtTappable;
+  bool? _builtHighlightExpandAffordance;
   TextSpan? _span;
 
   @override
@@ -73,7 +80,12 @@ class _WeiboTextState extends State<WeiboText> {
     widget.onLink?.call(url);
   }
 
-  TextSpan _buildSpan(TextStyle style, Color linkColor) {
+  TextSpan _buildSpan(
+    TextStyle style,
+    Color linkColor,
+    Color expandColor,
+    bool highlightExpandAffordance,
+  ) {
     final base = MediaQuery.textScalerOf(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final fontSize = style.fontSize ?? 15;
@@ -82,19 +94,48 @@ class _WeiboTextState extends State<WeiboText> {
     final spans = <InlineSpan>[];
     final segments = widget.segments ?? parseWeiboHtml(widget.html);
     if (segments.isEmpty) return TextSpan(text: '', style: style);
-    for (final segment in segments) {
+    var trailingIndex = segments.length - 1;
+    while (trailingIndex >= 0) {
+      final segment = segments[trailingIndex];
+      if (segment is WeiboTextSegment && segment.text.trim().isEmpty) {
+        trailingIndex--;
+        continue;
+      }
+      break;
+    }
+    for (var i = 0; i < segments.length; i++) {
+      final segment = segments[i];
       switch (segment) {
         case WeiboTextSegment(:final text):
+          if (highlightExpandAffordance && i == trailingIndex) {
+            final split = splitTrailingExpandAffordance(text);
+            if (split.suffix.isNotEmpty) {
+              if (split.body.isNotEmpty) {
+                spans.add(TextSpan(text: split.body));
+              }
+              spans.add(
+                TextSpan(
+                  text: split.suffix,
+                  style: TextStyle(color: expandColor),
+                ),
+              );
+              break;
+            }
+          }
           spans.add(TextSpan(text: text));
         case WeiboLinkSegment(:final text, :final url, :final isSuperTopic):
           final tappable =
               widget.onLink != null || widget.onLinkSegment != null;
+          final color =
+              highlightExpandAffordance && isWeiboExpandLinkSegment(segment)
+              ? expandColor
+              : linkColor;
           if (isSuperTopic) {
             final iconSize = fontSize * 0.9;
             final icon = GlyphIcon(
               HoboGlyphs.superTopic,
               size: iconSize,
-              color: linkColor,
+              color: color,
             );
             spans.add(
               WidgetSpan(
@@ -122,7 +163,7 @@ class _WeiboTextState extends State<WeiboText> {
             TextSpan(
               text: text,
               recognizer: recognizer,
-              style: TextStyle(color: linkColor),
+              style: TextStyle(color: color),
             ),
           );
         case WeiboEmojiSegment(:final alt, :final url):
@@ -163,6 +204,7 @@ class _WeiboTextState extends State<WeiboText> {
           color: context.colorScheme.onSurface,
         );
     final linkColor = widget.linkColor ?? context.colorScheme.primary;
+    final expandColor = context.colorScheme.primary;
     final tappable = widget.onLink != null || widget.onLinkSegment != null;
     if (_span == null ||
         _builtHtml != widget.html ||
@@ -170,15 +212,24 @@ class _WeiboTextState extends State<WeiboText> {
         _builtStyle != baseStyle ||
         _builtMaxLines != widget.maxLines ||
         _builtLinkColor != linkColor ||
-        _builtTappable != tappable) {
+        _builtExpandColor != expandColor ||
+        _builtTappable != tappable ||
+        _builtHighlightExpandAffordance != widget.highlightExpandAffordance) {
       _disposeRecognizers();
-      _span = _buildSpan(baseStyle, linkColor);
+      _span = _buildSpan(
+        baseStyle,
+        linkColor,
+        expandColor,
+        widget.highlightExpandAffordance,
+      );
       _builtHtml = widget.html;
       _builtSegments = widget.segments;
       _builtStyle = baseStyle;
       _builtMaxLines = widget.maxLines;
       _builtLinkColor = linkColor;
+      _builtExpandColor = expandColor;
       _builtTappable = tappable;
+      _builtHighlightExpandAffordance = widget.highlightExpandAffordance;
     }
     return Text.rich(
       _span!,
