@@ -304,6 +304,35 @@ bool isWeiboExpandLinkUrl(String raw) {
   return url.contains('statuses/extend') || url.contains('statuses/longtext');
 }
 
+/// 从 `statuses/extend?id=...` / `statuses/longtext?id=...` 里取出对应微博 id。
+/// 取不到（纯文本展开入口、缺 id 或非法值）返回 null。
+String? weiboExpandLinkStatusId(String raw) {
+  final unwrapped = unwrapSinaUrl(raw) ?? raw;
+  final candidates = [raw.trim(), unwrapped.trim()];
+  String? expandUrl;
+  for (final candidate in candidates) {
+    if (isWeiboExpandLinkUrl(candidate)) {
+      expandUrl = candidate;
+      break;
+    }
+  }
+  if (expandUrl == null || expandUrl.isEmpty) return null;
+  final uri = Uri.tryParse(expandUrl);
+  final query = uri?.queryParameters;
+  if (uri == null || query == null) return null;
+  String? value;
+  for (final entry in query.entries) {
+    final key = entry.key.toLowerCase();
+    if (key == 'id' || key == 'status_id' || key == 'mid') {
+      value = entry.value.trim();
+      if (value.isNotEmpty) break;
+    }
+  }
+  if (value == null || value.isEmpty) return null;
+  if (!RegExp(r'^[0-9A-Za-z_-]+$').hasMatch(value)) return null;
+  return value;
+}
+
 /// `http://t.cn/xxxx` 这类短链，点击时先探测目标地址再决定进哪个页面。
 bool isWeiboShortLink(String raw) {
   final trimmed = raw.trim().toLowerCase();

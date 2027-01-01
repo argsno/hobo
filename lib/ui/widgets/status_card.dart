@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -68,6 +70,105 @@ List<Pic> _viewImageTargets(Status status, String url) {
   if (linked != null) return [linked];
   if (status.pics.isNotEmpty) return status.pics;
   return status.retweeted?.pics ?? const [];
+}
+
+/// 卡片级手动展开全文协调器：手动点行数折叠「展开全文」时，一次性懒拉该卡片内
+/// 所有截断层（主微博、可拉取的转发链层、被转发原微博），拉回后统一替换。
+/// 自动展开模式不走这里，保持原有每个正文块各自懒拉的行为。
+class _StatusCardLongTextHost extends StatefulWidget {
+  const _StatusCardLongTextHost({
+    required this.status,
+    required this.builder,
+    this.includeRetweeted = true,
+  });
+
+  final Status status;
+  final bool includeRetweeted;
+  final Widget Function(
+    BuildContext context,
+    Map<String, String> longHtmlById,
+    VoidCallback onManualExpand,
+  ) builder;
+
+  @override
+  State<_StatusCardLongTextHost> createState() =>
+      _StatusCardLongTextHostState();
+}
+
+class _StatusCardLongTextHostState extends State<_StatusCardLongTextHost> {
+  Map<String, String> _longHtmlById = const {};
+  final Set<String> _requestedIds = <String>{};
+
+  @override
+  void didUpdateWidget(covariant _StatusCardLongTextHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.status.id != widget.status.id ||
+        oldWidget.includeRetweeted != widget.includeRetweeted) {
+      _longHtmlById = const {};
+      _requestedIds.clear();
+    }
+  }
+
+  List<String> _targetIds() {
+    final ids = <String>[];
+    final seen = <String>{};
+    void add(String? raw) {
+      final id = (raw ?? '').trim();
+      if (id.isNotEmpty && seen.add(id)) ids.add(id);
+    }
+
+    void visit(Status status) {
+      if (status.isLongText) add(status.id);
+      for (final id in fetchableExpandLayerIds(parseWeiboHtml(status.textHtml))) {
+        add(id);
+      }
+    }
+
+    visit(widget.status);
+    if (widget.includeRetweeted && widget.status.retweeted != null) {
+      visit(widget.status.retweeted!);
+    }
+    return ids;
+  }
+
+  Repo? _maybeRepo() {
+    try {
+      return context.read<Repo>();
+    } on Object {
+      return null;
+    }
+  }
+
+  void _expandAll() {
+    if (!mounted) return;
+    final repo = _maybeRepo();
+    if (repo == null) return;
+    final fresh = <String>[];
+    for (final id in _targetIds()) {
+      if (_requestedIds.add(id)) fresh.add(id);
+    }
+    for (final id in fresh) {
+      unawaited(_fetch(repo, id));
+    }
+  }
+
+  Future<void> _fetch(Repo repo, String id) async {
+    try {
+      final content = await repo.longTextContent(id);
+      if (!mounted) return;
+      if (content == null || content.trim().isEmpty) return;
+      setState(() {
+        _longHtmlById = {..._longHtmlById, id: content};
+      });
+    } on Object {
+      // 失败静默：保留截断版和该层展开入口。
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(context, _longHtmlById, _expandAll);
+  }
 }
 
 /// prism 版微博卡片：头部（头像 / 昵称 / 时间来源）+ 正文 + 九宫格 + 视频 + 转发块 + 操作栏。
@@ -164,6 +265,9 @@ class StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return _StatusCardLongTextHost(
+      status: status,
+      builder: (context, longHtmlById, onManualExpand) {
     final user = status.user;
     final edge = splitEdgeSuperTopics(status.textHtml);
     final webCardTopic = _webCardSuperTopic(status.webCard);
@@ -238,6 +342,8 @@ class StatusCard extends StatelessWidget {
                 color: context.colorScheme.onSurface,
               ),
               collapsedMaxLines: detail ? 400 : 10,
+              longHtmlById: longHtmlById,
+              onManualExpand: onManualExpand,
               collapsible: !detail && !autoExpandText,
               autoExpandText: autoExpandText,
               autoLoadImages: autoLoadImages,
@@ -433,6 +539,8 @@ class StatusCard extends StatelessWidget {
               RetweetBlock(
                 status: status.retweeted!,
                 heroScope: 'rt:${status.id}:${status.retweeted!.id}',
+                longHtmlById: longHtmlById,
+                onManualExpand: onManualExpand,
                 collapsible: !detail,
                 hiddenSuperTopicId: hiddenSuperTopicId,
                 flat: flat,
@@ -528,6 +636,8 @@ class StatusCard extends StatelessWidget {
       child: content,
     );
     return selectable ? HoboSelectionArea(child: card) : card;
+      },
+    );
   }
 }
 
@@ -547,6 +657,8 @@ class _StatusBody extends StatefulWidget {
     required this.repostLineBreaks,
     required this.isLongText,
     required this.existingPics,
+    this.longHtmlById,
+    this.onManualExpand,
     this.onLink,
     this.onLinkSegment,
     this.onImage,
@@ -568,6 +680,8 @@ class _StatusBody extends StatefulWidget {
   final bool repostLineBreaks;
   final bool isLongText;
   final List<Pic> existingPics;
+  final Map<String, String>? longHtmlById;
+  final VoidCallback? onManualExpand;
   final ValueChanged<String>? onLink;
   final void Function(String url, String text)? onLinkSegment;
   final void Function(List<Pic> pics, int index)? onImage;
@@ -660,17 +774,41 @@ class _StatusBodyState extends State<_StatusBody> {
 
   @override
   Widget build(BuildContext context) {
-    final useLong =
+    final autoLongHtml =
         widget.autoExpandText &&
-        _longHtml != null &&
-        _longHtml!.trim().isNotEmpty;
-    final effectiveHtml = useLong ? _longHtml! : widget.html;
+            _longHtml != null &&
+            _longHtml!.trim().isNotEmpty
+        ? _longHtml
+        : null;
+    final manualLongHtml =
+        !widget.autoExpandText && widget.longHtmlById != null
+        ? widget.longHtmlById![widget.statusId.trim()]
+        : null;
+    final resolvedOwnLong =
+        autoLongHtml ??
+        (manualLongHtml != null && manualLongHtml.trim().isNotEmpty
+            ? manualLongHtml
+            : null);
+    final useLong = resolvedOwnLong != null;
+    final effectiveHtml = useLong ? resolvedOwnLong : widget.html;
     var segments = useLong
-        ? splitEdgeSuperTopics(_longHtml!).segments
+        ? splitEdgeSuperTopics(resolvedOwnLong).segments
         : widget.segments;
     if (segments.isEmpty && effectiveHtml.isNotEmpty) {
       segments = parseWeiboHtml(effectiveHtml);
     }
+    final baseSegments = segments;
+    if (!widget.autoExpandText &&
+        widget.longHtmlById != null &&
+        widget.longHtmlById!.isNotEmpty) {
+      segments = replaceExpandLayersWithLongText(
+        segments,
+        widget.longHtmlById!,
+      );
+    }
+    final hasManualExpandedText =
+        !widget.autoExpandText &&
+        (resolvedOwnLong != null || !identical(segments, baseSegments));
     var inlineUrls = const <String>[];
     if (widget.autoLoadImages) {
       final extracted = extractViewImageLinks(segments);
@@ -695,7 +833,17 @@ class _StatusBodyState extends State<_StatusBody> {
           collapsedMaxLines: widget.collapsedMaxLines,
           collapsible: widget.collapsible,
           highlightExpandAffordance:
-              !widget.autoExpandText && widget.isLongText,
+              !widget.autoExpandText &&
+              (widget.isLongText ||
+                  segments.any(
+                    (seg) =>
+                        seg is WeiboLinkSegment &&
+                        isWeiboExpandLinkSegment(seg),
+                  )),
+          onManualExpand: !widget.autoExpandText
+              ? widget.onManualExpand
+              : null,
+          expandWhenAvailable: hasManualExpandedText,
           onLink: widget.onLink,
           onLinkSegment: widget.onLinkSegment,
         ),
@@ -725,6 +873,8 @@ class _CollapsibleWeiboText extends StatefulWidget {
     required this.collapsedMaxLines,
     required this.collapsible,
     this.highlightExpandAffordance = false,
+    this.onManualExpand,
+    this.expandWhenAvailable = false,
     this.onLink,
     this.onLinkSegment,
   });
@@ -736,6 +886,10 @@ class _CollapsibleWeiboText extends StatefulWidget {
   final int collapsedMaxLines;
   final bool collapsible;
   final bool highlightExpandAffordance;
+  final VoidCallback? onManualExpand;
+
+  /// 手动展开全文拉回本层全文后自动展开行数折叠，避免拉回后仍停在折叠态。
+  final bool expandWhenAvailable;
   final ValueChanged<String>? onLink;
   final void Function(String url, String text)? onLinkSegment;
 
@@ -745,6 +899,20 @@ class _CollapsibleWeiboText extends StatefulWidget {
 
 class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
   bool _expanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.expandWhenAvailable;
+  }
+
+  @override
+  void didUpdateWidget(covariant _CollapsibleWeiboText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.expandWhenAvailable && widget.expandWhenAvailable) {
+      _expanded = true;
+    }
+  }
 
   String _measureText() {
     final segments = widget.segments ?? parseWeiboHtml(widget.html);
@@ -807,7 +975,11 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
             ),
             if (overflows || _expanded)
               GestureDetector(
-                onTap: () => setState(() => _expanded = !_expanded),
+                onTap: () {
+                  final willExpand = !_expanded;
+                  setState(() => _expanded = willExpand);
+                  if (willExpand) widget.onManualExpand?.call();
+                },
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 5, bottom: 2, right: 12),
@@ -3072,6 +3244,8 @@ class RetweetBlock extends StatelessWidget {
     this.collapsible = true,
     this.hiddenSuperTopicId,
     this.flat = false,
+    this.longHtmlById,
+    this.onManualExpand,
   });
 
   final Status status;
@@ -3091,8 +3265,28 @@ class RetweetBlock extends StatelessWidget {
   /// 微博扁平风格下转发块改用浅色底 + 细边框的引用卡片（对齐微博国际版）。
   final bool flat;
 
+  /// 卡片级手动展开缓存的全文（按 status id）；为空时转发块自己维护。
+  final Map<String, String>? longHtmlById;
+  final VoidCallback? onManualExpand;
+
   @override
   Widget build(BuildContext context) {
+    final parentMap = longHtmlById;
+    if (parentMap != null) {
+      return _buildBlock(context, parentMap, onManualExpand ?? () {});
+    }
+    return _StatusCardLongTextHost(
+      status: status,
+      includeRetweeted: false,
+      builder: (context, map, onExpand) => _buildBlock(context, map, onExpand),
+    );
+  }
+
+  Widget _buildBlock(
+    BuildContext context,
+    Map<String, String> longHtmlById,
+    VoidCallback onManualExpand,
+  ) {
     final isM3 = context.isM3;
     final edge = splitEdgeSuperTopics(status.textHtml);
     final superTopics = _resolveSuperTopics(
@@ -3230,6 +3424,8 @@ class RetweetBlock extends StatelessWidget {
                       : context.colorScheme.onSurfaceVariant,
                 ),
                 collapsedMaxLines: collapsible ? 6 : 400,
+                longHtmlById: longHtmlById,
+                onManualExpand: onManualExpand,
                 collapsible: collapsible && !autoExpandText,
                 autoExpandText: autoExpandText,
                 autoLoadImages: autoLoadImages,

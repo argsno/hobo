@@ -7,6 +7,7 @@ import 'package:hobo/data/backup.dart';
 import 'package:hobo/data/block_rules.dart';
 import 'package:hobo/data/follow_tags.dart';
 import 'package:hobo/data/html_text.dart';
+import 'package:hobo/data/links.dart';
 import 'package:hobo/data/models.dart';
 import 'package:hobo/data/repo.dart';
 import 'package:hobo/data/settings.dart';
@@ -26,14 +27,19 @@ class _FakeLongTextRepo extends Repo {
     required super.settings,
     required super.followTags,
     this.content,
+    this.contents = const {},
   });
 
   final String? content;
+  final Map<String, String?> contents;
   int calls = 0;
+  final List<String> requestedIds = [];
 
   @override
   Future<String?> longTextContent(String id) async {
     calls++;
+    requestedIds.add(id);
+    if (contents.containsKey(id)) return contents[id];
     return content;
   }
 }
@@ -323,6 +329,275 @@ void main() {
         find.textContaining('截断版正文', findRichText: true),
         findsOneWidget,
       );
+    });
+  });
+
+  group('手动展开卡片一次拉齐所有截断层全文', () {
+    String longLines(String prefix) =>
+        List.generate(24, (i) => '$prefix第$i行').join('\n');
+
+    testWidgets('点一次展开同时拉主微博与被转发原微博全文，收起再展开不重复拉取', (
+      tester,
+    ) async {
+      settings.applyAutoExpandText(false);
+      final mainFull = longLines('主微博完整');
+      final quotedFull = longLines('原微博完整');
+      final status = Status.from({
+        'id': 'main900',
+        'mid': 'main900',
+        'text': '${longLines('主微博截断')}…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '转发者'},
+        'retweeted_status': {
+          'id': 'orig900',
+          'mid': 'orig900',
+          'text': '${longLines('原微博截断')}…全文',
+          'isLongText': true,
+          'user': {'id': 'u2', 'screen_name': '原作者'},
+        },
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        contents: {
+          'main900': '<p>${mainFull.replaceAll('\n', '</p><p>')}</p>',
+          'orig900': '<p>${quotedFull.replaceAll('\n', '</p><p>')}</p>',
+        },
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status)), repo: repo),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 0);
+
+      await tester.tap(find.text('展开全文').first);
+      await tester.pumpAndSettle();
+      expect(repo.requestedIds.toSet(), {'main900', 'orig900'});
+      expect(repo.calls, 2);
+      expect(
+        find.textContaining('主微博完整第0行', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('原微博完整第0行', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('主微博截断第0行', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('原微博截断第0行', findRichText: true),
+        findsNothing,
+      );
+      // 主微博与原微博都自动展开，不再留下需要二次点击的「展开全文」。
+      expect(find.text('展开全文'), findsNothing);
+      expect(find.text('收起'), findsNWidgets(2));
+
+      await tester.ensureVisible(find.text('收起').first);
+      await tester.tap(find.text('收起').first);
+      await tester.pumpAndSettle();
+      expect(find.text('展开全文'), findsOneWidget);
+      await tester.ensureVisible(find.text('展开全文').first);
+      await tester.tap(find.text('展开全文').first);
+      await tester.pumpAndSettle();
+      expect(find.text('展开全文'), findsNothing);
+      expect(repo.calls, 2);
+      expect(repo.requestedIds.length, 2);
+      repo.dispose();
+    });
+
+    testWidgets('转发链里带 status id 的截断层被全文替换，纯文本层保持原样', (
+      tester,
+    ) async {
+      settings.applyAutoExpandText(false);
+      final filler = longLines('转发链正文');
+      final status = Status.from({
+        'id': 'chainRoot',
+        'mid': 'chainRoot',
+        'text':
+            '@甲：$filler//<a href="/n/乙">@乙</a>：中间层纯文本截断…展开全文'
+            '//<a href="/n/tombkeeper">@tombkeeper</a>：末层截断…'
+            '<a href="https://m.weibo.cn/statuses/extend?id=chain900">展开</a>',
+        'user': {'id': 'u1', 'screen_name': '转发者'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        contents: {'chain900': '<p>链末层完整正文内容</p>'},
+      );
+      await tester.pumpWidget(
+        host(
+          scrollCard(StatusCard(status: status, showActions: false)),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, 0);
+
+      await tester.tap(find.text('展开全文').first);
+      await tester.pumpAndSettle();
+      expect(repo.requestedIds, ['chain900']);
+      expect(
+        find.textContaining('链末层完整正文内容', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('末层截断', findRichText: true),
+        findsNothing,
+      );
+      // 无 id 的纯文本中间层无法定位原文，维持截断现状。
+      expect(
+        find.textContaining('中间层纯文本截断…展开全文', findRichText: true),
+        findsOneWidget,
+      );
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(rich.text.toPlainText(), contains('@tombkeeper：链末层完整正文内容'));
+      repo.dispose();
+    });
+
+    testWidgets('纯文本「展开全文」没有 status id 时不发请求，保持原样', (
+      tester,
+    ) async {
+      settings.applyAutoExpandText(false);
+      final status = Status.from({
+        'id': 'plain900',
+        'mid': 'plain900',
+        'text': '${longLines('纯文本截断')}…展开全文',
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        content: '<p>不应出现的全文</p>',
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status)), repo: repo),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('展开全文').first);
+      await tester.pumpAndSettle();
+      expect(repo.calls, 0);
+      expect(
+        find.textContaining('纯文本截断第0行', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('不应出现的全文', findRichText: true),
+        findsNothing,
+      );
+      repo.dispose();
+    });
+
+    testWidgets('拉取失败静默保留截断版与该层展开入口，入口仍可点进详情', (
+      tester,
+    ) async {
+      settings.applyAutoExpandText(false);
+      const url = 'https://m.weibo.cn/statuses/extend?id=fail900';
+      String? linked;
+      final failLines = List.generate(12, (i) => '失败截断第$i行').join('\n');
+      final status = Status.from({
+        'id': 'fail900',
+        'mid': 'fail900',
+        'text': '$failLines…<a href="$url">展开</a>',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final repo = _FakeLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        contents: {'fail900': null},
+      );
+      await tester.pumpWidget(
+        host(
+          scrollCard(
+            StatusCard(
+              status: status,
+              showActions: false,
+              onLink: (value) => linked = value,
+            ),
+          ),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('展开全文').first);
+      await tester.pumpAndSettle();
+      expect(repo.calls, 1);
+      expect(
+        find.textContaining('失败截断第0行', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('展开全文'), findsNothing); // 行数折叠已切到「收起」
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(rich.text.toPlainText(), endsWith('失败截断第11行…展开全文'));
+      await tester.tapOnText(find.textRange.ofSubstring('展开全文'));
+      await tester.pumpAndSettle();
+      expect(linked, url);
+      repo.dispose();
+    });
+
+    test('extend/longtext 链接解析 status id，纯文本入口解析不到', () {
+      expect(
+        weiboExpandLinkStatusId('https://m.weibo.cn/statuses/extend?id=123456'),
+        '123456',
+      );
+      expect(
+        weiboExpandLinkStatusId(
+          'https://weibo.com/ajax/statuses/longtext?status_id=778899',
+        ),
+        '778899',
+      );
+      expect(
+        weiboExpandLinkStatusId(
+          'https://weibo.cn/sinaurl?u=https%3A%2F%2Fm.weibo.cn%2Fstatuses%2Fextend%3Fid%3D42',
+        ),
+        '42',
+      );
+      expect(weiboExpandLinkStatusId('https://example.com/a'), isNull);
+      expect(
+        weiboExpandLinkStatusId('https://m.weibo.cn/statuses/extend'),
+        isNull,
+      );
+      final ids = fetchableExpandLayerIds(
+        parseWeiboHtml(
+          '截断…<a href="https://m.weibo.cn/statuses/extend?id=42">展开全文</a>',
+        ),
+      );
+      expect(ids, ['42']);
+    });
+
+    test('替换摘断层保留 @作者 前缀，未命中 id 不改动', () {
+      final segments = parseWeiboHtml(
+        '<a href="/n/甲">@甲</a>：前层//<a href="/n/乙">@乙</a>：截断…'
+        '<a href="https://m.weibo.cn/statuses/extend?id=99">展开全文</a>',
+      );
+      final replaced = replaceExpandLayersWithLongText(segments, {
+        '99': '完整正文',
+      });
+      expect(_segmentsText(replaced), '@甲：前层//@乙：完整正文');
+      final untouched = replaceExpandLayersWithLongText(segments, {
+        'other': '完整正文',
+      });
+      expect(identical(untouched, segments), isTrue);
     });
   });
 
