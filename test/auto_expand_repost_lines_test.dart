@@ -424,7 +424,7 @@ void main() {
         "我的评价//<a href='/n/甲'>@甲</a>:同意",
       );
       final linkedOut = applyRepostChainLineBreaks(linked);
-      expect(_segmentsText(linkedOut), '我的评价\n@甲:同意');
+      expect(_segmentsText(linkedOut), '我的评价\n\n@甲:同意');
       final linkedAt = linkedOut.whereType<WeiboLinkSegment>().toList();
       expect(linkedAt.single.text, '@甲');
       expect(linkedAt.single.url, '/n/甲');
@@ -432,14 +432,17 @@ void main() {
       final plain = parseWeiboHtml('我的评价//@乙:确实');
       expect(
         _segmentsText(applyRepostChainLineBreaks(plain)),
-        '我的评价\n@乙:确实',
+        '我的评价\n\n@乙:确实',
       );
 
       final multi = parseWeiboHtml(
         "我的评价//<a href='/n/甲'>@甲</a>:同意//@乙:确实",
       );
       final multiOut = applyRepostChainLineBreaks(multi);
-      expect(_segmentsText(multiOut), '我的评价\n@甲:同意\n@乙:确实');
+      expect(
+        _segmentsText(multiOut),
+        '我的评价\n\n@甲:同意\n\n@乙:确实',
+      );
       expect(
         multiOut.whereType<WeiboLinkSegment>().map((s) => s.text).toList(),
         ['@甲', '@乙'],
@@ -448,11 +451,11 @@ void main() {
       final plainMulti = parseWeiboHtml('我的评价//@甲:同意//@乙:确实');
       expect(
         _segmentsText(applyRepostChainLineBreaks(plainMulti)),
-        '我的评价\n@甲:同意\n@乙:确实',
+        '我的评价\n\n@甲:同意\n\n@乙:确实',
       );
     });
 
-    test('URL 里的 // 与普通 // 不误伤，行首只去 // 不重复加换行', () {
+    test('URL 里的 // 与普通 // 不误伤，开头不留空行且不叠加空行', () {
       final url = parseWeiboHtml('看 https://example.com//@甲 这');
       expect(
         _segmentsText(applyRepostChainLineBreaks(url)),
@@ -473,13 +476,29 @@ void main() {
       );
       expect(
         _segmentsText(applyRepostChainLineBreaks(already)),
-        '第一行\n@甲:内容',
+        '第一行\n\n@甲:内容',
       );
 
       final plainAlready = parseWeiboHtml('第一行\n//@乙:内容');
       expect(
         _segmentsText(applyRepostChainLineBreaks(plainAlready)),
-        '第一行\n@乙:内容',
+        '第一行\n\n@乙:内容',
+      );
+
+      final blankAlready = parseWeiboHtml(
+        "第一行\n\n//<a href='/n/甲'>@甲</a>:内容",
+      );
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(blankAlready)),
+        '第一行\n\n@甲:内容',
+      );
+
+      final extraBlank = parseWeiboHtml(
+        "第一行\n\n\n//<a href='/n/甲'>@甲</a>:内容",
+      );
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(extraBlank)),
+        '第一行\n\n@甲:内容',
       );
     });
 
@@ -508,7 +527,7 @@ void main() {
       final separated = tester.widget<WeiboText>(
         find.byType(WeiboText).first,
       );
-      expect(_segmentsText(separated.segments), '我的评价\n@甲:同意');
+      expect(_segmentsText(separated.segments), '我的评价\n\n@甲:同意');
     });
   });
 
