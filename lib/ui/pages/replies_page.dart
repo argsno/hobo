@@ -327,6 +327,7 @@ class _RepliesPageState extends State<RepliesPage> {
   @override
   Widget build(BuildContext context) {
     final ownUid = context.read<Repo>().session?.uid ?? '';
+    final allowLongPressCopy = longPressCopyEnabled(context);
     final total = _total > 0 ? _total : _root.replyCount;
     final (:commentStyle, :commentSpacing) = context
         .select<Settings, ({CommentStyle commentStyle, double commentSpacing})>(
@@ -364,15 +365,17 @@ class _RepliesPageState extends State<RepliesPage> {
             openImages(context, pics: pics, index: index),
         onLongPressImage: (pics, index) =>
             showImageActions(context, pics: pics, index: index),
-        onLongPress: () => showCommentActions(
-          context,
-          reply,
-          onReply: () => _replyTo(reply),
-          isOwn: ownUid.isNotEmpty && ownUid == reply.user?.id,
-          onDelete: () => _deleteReply(reply),
-          status: widget.status,
-          statusId: widget.statusId,
-        ),
+        onLongPress: allowLongPressCopy
+            ? () => showCommentActions(
+                context,
+                reply,
+                onReply: () => _replyTo(reply),
+                isOwn: ownUid.isNotEmpty && ownUid == reply.user?.id,
+                onDelete: () => _deleteReply(reply),
+                status: widget.status,
+                statusId: widget.statusId,
+              )
+            : null,
         onReply: () => _replyTo(reply),
         onLike: () => _likeComment(reply),
       );
@@ -403,15 +406,17 @@ class _RepliesPageState extends State<RepliesPage> {
                         openImages(context, pics: pics, index: index),
                     onLongPressImage: (pics, index) =>
                         showImageActions(context, pics: pics, index: index),
-                    onLongPress: () => showCommentActions(
-                      context,
-                      _root,
-                      onReply: () => _replyTo(_root),
-                      isOwn: ownUid.isNotEmpty && ownUid == _root.user?.id,
-                      onDelete: () => _deleteReply(_root, isRoot: true),
-                      status: widget.status,
-                      statusId: widget.statusId,
-                    ),
+                    onLongPress: allowLongPressCopy
+                        ? () => showCommentActions(
+                            context,
+                            _root,
+                            onReply: () => _replyTo(_root),
+                            isOwn: ownUid.isNotEmpty && ownUid == _root.user?.id,
+                            onDelete: () => _deleteReply(_root, isRoot: true),
+                            status: widget.status,
+                            statusId: widget.statusId,
+                          )
+                        : null,
                     onReply: () => _replyTo(_root),
                     onLike: () => _likeComment(_root),
                   ),

@@ -818,7 +818,9 @@ class _ProfilePageState extends State<ProfilePage>
         onComment: () => _openStatus(status),
         onEditHistory: () => openStatusEditHistory(context, status),
         onQuotedEditHistory: (quoted) => openStatusEditHistory(context, quoted),
-        onLongPress: () => showStatusActions(context, status),
+        onLongPress: longPressCopyEnabled(context)
+            ? () => showStatusActions(context, status)
+            : null,
       ),
     );
   }
@@ -852,7 +854,9 @@ class _ProfilePageState extends State<ProfilePage>
         ProfileStatusGrid(
           statuses: items,
           onOpen: _openStatus,
-          onLongPress: (status) => showStatusActions(context, status),
+          onLongPress: longPressCopyEnabled(context)
+              ? (status) => showStatusActions(context, status)
+              : null,
         )
       else
         SliverPadding(

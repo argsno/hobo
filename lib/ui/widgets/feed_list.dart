@@ -1222,6 +1222,8 @@ class StatusListState extends State<StatusList> {
         (eval?.shouldCollapse ?? false) &&
         !_expandedCollapsedIds.contains(status.id);
     final isHighlighted = eval?.shouldHighlight ?? false;
+    final allowLongPress =
+        widget.onLongPressStatus != null && longPressCopyEnabled(context);
     final item = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1280,9 +1282,9 @@ class StatusListState extends State<StatusList> {
                   ? null
                   : () => widget.onEditHistory!(status),
               onQuotedEditHistory: widget.onEditHistory,
-              onLongPress: widget.onLongPressStatus == null
-                  ? null
-                  : () => _openStatusActions(status),
+              onLongPress: allowLongPress
+                  ? () => _openStatusActions(status)
+                  : null,
             ),
         ],
     );
@@ -1300,10 +1302,12 @@ class StatusListState extends State<StatusList> {
       return Listener(
         key: key,
         behavior: HitTestBehavior.translucent,
-        onPointerDown: (event) => _onPressDown(status, event),
-        onPointerMove: _onPressMove,
-        onPointerUp: _onPressUp,
-        onPointerCancel: _onPressCancel,
+        onPointerDown: allowLongPress
+            ? (event) => _onPressDown(status, event)
+            : null,
+        onPointerMove: allowLongPress ? _onPressMove : null,
+        onPointerUp: allowLongPress ? _onPressUp : null,
+        onPointerCancel: allowLongPress ? _onPressCancel : null,
         child: Stack(
           clipBehavior: Clip.none,
           children: [

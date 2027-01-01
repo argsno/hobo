@@ -119,6 +119,7 @@ String exportBackupJson({
     'notify_interval': settings.notifyInterval.minutes,
     'reverse_browse': settings.reverseBrowse,
     'auto_expand_content': settings.autoExpandContent,
+    'long_press_copy': settings.longPressCopy,
     'repost_chain_line_breaks': settings.repostChainLineBreaks,
     'image_browse_quality': settings.imageBrowseQuality.key,
     'data_saver_mode': settings.dataSaverMode.key,
@@ -501,6 +502,10 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   final autoExpandContent = asBool('auto_expand_content');
   if (autoExpandContent != null) {
     settings.applyAutoExpandContent(autoExpandContent);
+  }
+  final longPressCopy = asBool('long_press_copy');
+  if (longPressCopy != null) {
+    settings.applyLongPressCopy(longPressCopy);
   }
   final repostChainLineBreaks = asBool('repost_chain_line_breaks');
   if (repostChainLineBreaks != null) {

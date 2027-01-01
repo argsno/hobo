@@ -975,6 +975,16 @@ double shellBottomInset(BuildContext context) {
 /// 滚动内容底部留白：避开悬浮底栏与系统手势条。
 double pageBottomInset(BuildContext context) => shellBottomInset(context) + 24;
 
+/// 长按复制开关：关闭后长按正文 / 评论 / 微博卡片这类复制手势不再触发；
+/// 独立预览 / 单测未挂 [Settings] 时按默认开启处理。
+bool longPressCopyEnabled(BuildContext context) {
+  try {
+    return context.select<Settings, bool>((settings) => settings.longPressCopy);
+  } on ProviderNotFoundException {
+    return true;
+  }
+}
+
 /// 微博正文左右边距：跟随设置；独立预览 / 单测未挂 [Settings] 时回退默认 16dp。
 double statusSideOf(BuildContext context) {
   try {

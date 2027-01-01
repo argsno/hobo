@@ -378,6 +378,15 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
                 ),
               ),
               HoboRow(
+                title: '长按复制',
+                subtitle: '关闭后长按正文、评论或微博卡片不再触发复制 / 操作菜单；菜单里的复制仍可用',
+                leading: const GlyphIcon(Glyphs.copy, size: 20),
+                trailing: Switch(
+                  value: settings.longPressCopy,
+                  onChanged: settings.applyLongPressCopy,
+                ),
+              ),
+              HoboRow(
                 title: '转发引用分行',
                 subtitle: '正文里 //@某人 的每一层引用另起一行',
                 leading: const GlyphIcon(HoboGlyphs.list, size: 20),
