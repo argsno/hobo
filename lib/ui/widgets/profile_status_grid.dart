@@ -17,12 +17,12 @@ class ProfileStatusGrid extends StatelessWidget {
     super.key,
     required this.statuses,
     required this.onOpen,
-    required this.onLongPress,
+    this.onLongPress,
   });
 
   final List<Status> statuses;
   final ValueChanged<Status> onOpen;
-  final ValueChanged<Status> onLongPress;
+  final ValueChanged<Status>? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +50,9 @@ class ProfileStatusGrid extends StatelessWidget {
                 key: ValueKey(status.id),
                 status: status,
                 onTap: () => onOpen(status),
-                onLongPress: () => onLongPress(status),
+                onLongPress: onLongPress == null
+                    ? null
+                    : () => onLongPress!(status),
               );
             },
           ),
@@ -65,12 +67,12 @@ class _StatusTile extends StatelessWidget {
     super.key,
     required this.status,
     required this.onTap,
-    required this.onLongPress,
+    this.onLongPress,
   });
 
   final Status status;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onLongPress;
 
   static const double _mediaHeight = 118;
 

@@ -292,7 +292,7 @@ class _VersionCard extends StatelessWidget {
     );
 
     return HoboCard(
-      onLongPress: copyable.isEmpty
+      onLongPress: copyable.isEmpty || !longPressCopyEnabled(context)
           ? null
           : () => showHoboCopyDialog(context, copyable),
       child: Column(

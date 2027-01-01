@@ -618,6 +618,7 @@ class _ProfilePageState extends State<ProfilePage>
     final customCover = context.select<Settings, String>(
       (settings) => settings.profileCoverFor(_uid),
     );
+    final allowLongPressCopy = longPressCopyEnabled(context);
     final isSelf = _isSelf;
     final actions = <ProfileHeaderAction>[
       (
@@ -690,7 +691,7 @@ class _ProfilePageState extends State<ProfilePage>
                     onSelect: _selectTab,
                   ),
                 ),
-                for (final sliver in _contentSlivers(user))
+                for (final sliver in _contentSlivers(user, allowLongPressCopy))
                   _SliverSlide(
                     pager: _pager,
                     index: _tab.index,
@@ -751,7 +752,7 @@ class _ProfilePageState extends State<ProfilePage>
     );
   }
 
-  List<Widget> _contentSlivers(User user) {
+  List<Widget> _contentSlivers(User user, bool allowLongPressCopy) {
     return switch (_tab) {
       ProfileTab.about => [
         SliverToBoxAdapter(
@@ -772,27 +773,34 @@ class _ProfilePageState extends State<ProfilePage>
           ),
         ),
       ],
-      ProfileTab.weibo => _weiboSlivers(),
+      ProfileTab.weibo => _weiboSlivers(allowLongPressCopy),
       ProfileTab.featured => _feedSlivers(
         _featured,
+        allowLongPressCopy: allowLongPressCopy,
         emptyTitle: '还没有精选内容',
         emptyMessage: '这个人还没有热门微博',
       ),
       ProfileTab.video => _feedSlivers(
         _video,
+        allowLongPressCopy: allowLongPressCopy,
         emptyTitle: '还没有视频',
         emptyMessage: '发过的视频会出现在这里',
       ),
       ProfileTab.album => _albumSlivers(),
       ProfileTab.likes => _feedSlivers(
         _likes,
+        allowLongPressCopy: allowLongPressCopy,
         emptyTitle: '还没有赞过的微博',
         emptyMessage: _isSelf ? '点赞过的微博会出现在这里' : 'TA 可能未公开赞过的微博',
       ),
     };
   }
 
-  Widget _statusCard(FeedController controller, Status status) {
+  Widget _statusCard(
+    FeedController controller,
+    Status status,
+    bool allowLongPressCopy,
+  ) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       key: ValueKey(status.id.isEmpty ? status.mid : status.id),
@@ -818,12 +826,14 @@ class _ProfilePageState extends State<ProfilePage>
         onComment: () => _openStatus(status),
         onEditHistory: () => openStatusEditHistory(context, status),
         onQuotedEditHistory: (quoted) => openStatusEditHistory(context, quoted),
-        onLongPress: () => showStatusActions(context, status),
+        onLongPress: allowLongPressCopy
+            ? () => showStatusActions(context, status)
+            : null,
       ),
     );
   }
 
-  List<Widget> _weiboSlivers() {
+  List<Widget> _weiboSlivers(bool allowLongPressCopy) {
     final feed = _feed;
     if (feed == null ||
         (feed.items.isEmpty && (feed.loading || !feed.started))) {
@@ -852,7 +862,9 @@ class _ProfilePageState extends State<ProfilePage>
         ProfileStatusGrid(
           statuses: items,
           onOpen: _openStatus,
-          onLongPress: (status) => showStatusActions(context, status),
+          onLongPress: allowLongPressCopy
+              ? (status) => showStatusActions(context, status)
+              : null,
         )
       else
         SliverPadding(
@@ -864,7 +876,8 @@ class _ProfilePageState extends State<ProfilePage>
           ),
           sliver: SliverList.builder(
             itemCount: items.length,
-            itemBuilder: (context, index) => _statusCard(feed, items[index]),
+            itemBuilder: (context, index) =>
+                _statusCard(feed, items[index], allowLongPressCopy),
           ),
         ),
       _footerSliver(feed.loadingMore, feed.atEnd && !feed.loading),
@@ -873,6 +886,7 @@ class _ProfilePageState extends State<ProfilePage>
 
   List<Widget> _feedSlivers(
     FeedController? feed, {
+    required bool allowLongPressCopy,
     required String emptyTitle,
     String? emptyMessage,
   }) {
@@ -901,7 +915,7 @@ class _ProfilePageState extends State<ProfilePage>
           sliver: SliverList.builder(
             itemCount: feed.items.length,
             itemBuilder: (context, index) =>
-                _statusCard(feed, feed.items[index]),
+                _statusCard(feed, feed.items[index], allowLongPressCopy),
           ),
         ),
       _footerSliver(feed.loadingMore, feed.atEnd && !feed.loading),

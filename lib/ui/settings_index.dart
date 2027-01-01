@@ -387,6 +387,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     onOpen: openSettingsBrowse,
   ),
   SettingsSearchEntry(
+    title: '长按复制',
+    section: '浏览与显示',
+    subtitle: '关闭后长按正文、评论或微博卡片不再触发复制 / 操作菜单',
+    keywords: ['cz', 'fz', '长按', '复制', '长按复制', '复制面板', '正文', '评论', '手势'],
+    onOpen: openSettingsBrowse,
+  ),
+  SettingsSearchEntry(
     title: '转发引用分行',
     section: '浏览与显示',
     subtitle: '正文里 //@某人 的每一层引用另起一行',

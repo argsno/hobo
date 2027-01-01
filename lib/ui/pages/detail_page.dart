@@ -807,6 +807,7 @@ class _DetailPageState extends State<DetailPage> {
         : _comments;
     final isFavorited =
         context.read<Repo>().isFavorited(status.id) || status.favorited;
+    final allowLongPressCopy = longPressCopyEnabled(context);
     final headerWidgets = <Widget>[
       StatusCard(
         status: status,
@@ -822,7 +823,9 @@ class _DetailPageState extends State<DetailPage> {
             showImageActions(context, pics: pics, index: index),
         onVideo: (videos, index) => openVideos(context, videos, index: index),
         // 长按正文直接进复制面板；排序行与顶栏「更多」里也是同一个入口。
-        onLongPress: () => showHoboCopyDialog(context, statusCopyText(status)),
+        onLongPress: allowLongPressCopy
+            ? () => showHoboCopyDialog(context, statusCopyText(status))
+            : null,
         onLink: (url) => handleLink(context, url),
         onEditHistory: () => openStatusEditHistory(context, status),
         onQuotedEditHistory: (quoted) => openStatusEditHistory(context, quoted),
@@ -1066,15 +1069,17 @@ class _DetailPageState extends State<DetailPage> {
         onLongPressImage: (pics, index) =>
             showImageActions(context, pics: pics, index: index),
         // 长按一条评论取文字，点按仍是点赞 / 回复那一排。
-        onLongPress: () => showCommentActions(
-          context,
-          comment,
-          onReply: () => _reply(comment),
-          isOwn: isOwn,
-          onDelete: isOwn ? () => _deleteComment(comment) : null,
-          status: status,
-          statusId: status.id,
-        ),
+        onLongPress: allowLongPressCopy
+            ? () => showCommentActions(
+                context,
+                comment,
+                onReply: () => _reply(comment),
+                isOwn: isOwn,
+                onDelete: isOwn ? () => _deleteComment(comment) : null,
+                status: status,
+                statusId: status.id,
+              )
+            : null,
         // 「查看全部 N 条回复」展开这一层的全部回复。
         onOpenReplies: () => openReplies(
           context,

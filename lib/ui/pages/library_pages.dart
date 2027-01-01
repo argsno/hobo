@@ -243,7 +243,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                 ),
               ),
             ),
-      body: _buildBody(context),
+      body: Builder(builder: _buildBody),
     );
   }
 
@@ -546,7 +546,8 @@ class _HistoryPageState extends State<HistoryPage> {
                 ),
               ),
             ),
-      body: _items.isEmpty
+      body: Builder(
+        builder: (context) => _items.isEmpty
           ? const HoboEmpty(
               title: '还没有浏览记录',
               message: '看过的微博会出现在这里',
@@ -665,6 +666,7 @@ class _HistoryPageState extends State<HistoryPage> {
                             );
                           },
             ),
+        ),
     );
   }
 }
@@ -808,7 +810,8 @@ class _DraftsPageState extends State<DraftsPage> {
                 ),
               ),
             ),
-      body: _items.isEmpty
+      body: Builder(
+        builder: (context) => _items.isEmpty
           ? HoboEmpty(
               title: '还没有草稿',
               message: '发博、评论、回复、转发或私信退出时会自动暂存',
@@ -973,6 +976,7 @@ class _DraftsPageState extends State<DraftsPage> {
                             );
                           },
             ),
+        ),
     );
   }
 }

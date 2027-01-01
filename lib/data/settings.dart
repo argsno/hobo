@@ -582,6 +582,9 @@ class Settings extends ChangeNotifier {
   /// 「查看图片」链接直接内联成图片。
   bool _autoExpandContent = true;
 
+  /// 长按复制：关闭后长按正文 / 评论 / 微博卡片等复制类手势不再触发。
+  bool _longPressCopy = true;
+
   /// 正文里的 `//@某人` 转发引用每层另起一行。
   bool _repostChainLineBreaks = true;
 
@@ -883,6 +886,7 @@ class Settings extends ChangeNotifier {
     );
     _reverseBrowse = _readBool('reverse_browse', false);
     _autoExpandContent = _readBool('auto_expand_content', true);
+    _longPressCopy = _readBool('long_press_copy', true);
     _repostChainLineBreaks = _readBool('repost_chain_line_breaks', true);
     _communityGroupPromptSeen = _readBool(
       'community_group_prompt_seen',
@@ -1124,6 +1128,7 @@ class Settings extends ChangeNotifier {
   NotifyInterval get notifyInterval => _notifyInterval;
   bool get reverseBrowse => _reverseBrowse;
   bool get autoExpandContent => _autoExpandContent;
+  bool get longPressCopy => _longPressCopy;
   bool get repostChainLineBreaks => _repostChainLineBreaks;
   bool get communityGroupPromptSeen => _communityGroupPromptSeen;
   ImageBrowseQuality get imageBrowseQuality => _imageBrowseQuality;
@@ -1754,6 +1759,13 @@ class Settings extends ChangeNotifier {
     if (_autoExpandContent == value) return;
     _autoExpandContent = value;
     _prefs.setBool('auto_expand_content', value);
+    notifyListeners();
+  }
+
+  void applyLongPressCopy(bool value) {
+    if (_longPressCopy == value) return;
+    _longPressCopy = value;
+    _prefs.setBool('long_press_copy', value);
     notifyListeners();
   }
 
