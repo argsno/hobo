@@ -759,11 +759,102 @@ void main() {
       );
     });
 
+    test('半角/全角冒号与冒号后空格变体都不漏 //@ 分行', () {
+      const cases = <(String, String)>[
+        ('@出版人周筠://@洛兵:杭州耶。', '@出版人周筠:\n\n@洛兵:杭州耶。'),
+        ('@甲: //@乙:内容', '@甲:\n\n@乙:内容'),
+        ('@甲：//@乙:内容', '@甲：\n\n@乙:内容'),
+        ('@甲： //@乙:内容', '@甲：\n\n@乙:内容'),
+      ];
+      for (final (input, expected) in cases) {
+        final out = applyRepostChainLineBreaks(parseWeiboHtml(input));
+        expect(_segmentsText(out), expected, reason: input);
+        expect(
+          out.whereType<WeiboParagraphBreakSegment>().length,
+          1,
+          reason: input,
+        );
+      }
+
+      final linked = parseWeiboHtml(
+        "<a href='/n/出版人周筠'>@出版人周筠</a>://"
+        "<a href='/n/洛兵'>@洛兵</a>:杭州耶。",
+      );
+      final linkedOut = applyRepostChainLineBreaks(linked);
+      expect(_segmentsText(linkedOut), '@出版人周筠:\n\n@洛兵:杭州耶。');
+      expect(linkedOut.whereType<WeiboParagraphBreakSegment>().length, 1);
+    });
+
+    test('段间距用独立 segment 表示，纯文本仍只含换行不含占位字符', () {
+      final out = applyRepostChainLineBreaks(
+        parseWeiboHtml('我的评价//@甲:同意//@乙:确实'),
+      );
+      expect(out.whereType<WeiboParagraphBreakSegment>().length, 2);
+      expect(_segmentsText(out), '我的评价\n\n@甲:同意\n\n@乙:确实');
+      expect(weiboParagraphBreakText, '\n\n');
+      for (final segment in out.whereType<WeiboTextSegment>()) {
+        expect(segment.text.contains('\uFFFC'), isFalse);
+        expect(segment.text.contains('\u200B'), isFalse);
+      }
+    });
+
+    testWidgets('段间距空行行高约半行，正文与第一层引用之间同样缩小', (tester) async {
+      settings.applyRepostChainLineBreaks(true);
+      const status = Status(
+        id: '4002',
+        mid: '4002',
+        textHtml: '@甲://@乙:内容',
+        createdAt: '',
+        source: '',
+        user: User(id: 'u1', name: '博主'),
+      );
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status, onLink: (_) {}))),
+      );
+      await tester.pumpAndSettle();
+
+      final textWidget = tester.widget<Text>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(Text),
+            )
+            .first,
+      );
+      double? breakHeight;
+      double? bodyHeight;
+      void visit(InlineSpan span, TextStyle? inherited) {
+        if (span is! TextSpan) return;
+        final style = inherited?.merge(span.style) ?? span.style;
+        if (span.text == weiboParagraphBreakText) {
+          breakHeight = style?.height;
+        }
+        if (span.text == '@乙') bodyHeight = style?.height;
+        for (final child in span.children ?? const <InlineSpan>[]) {
+          visit(child, style);
+        }
+      }
+
+      final root = textWidget.textSpan;
+      expect(root, isNotNull);
+      visit(root!, textWidget.style);
+      expect(breakHeight, isNotNull);
+      expect(bodyHeight, isNotNull);
+      expect(breakHeight!, greaterThan(0));
+      expect(breakHeight!, lessThan(bodyHeight! * 0.6));
+    });
+
     test('URL 里的 // 与普通 // 不误伤，开头不留空行且不叠加空行', () {
       final url = parseWeiboHtml('看 https://example.com//@甲 这');
       expect(
         _segmentsText(applyRepostChainLineBreaks(url)),
         '看 https://example.com//@甲 这',
+      );
+
+      final schemeBeforeMention = parseWeiboHtml('看 https://@甲');
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(schemeBeforeMention)),
+        '看 https://@甲',
       );
 
       final ordinary = parseWeiboHtml('路径 a//b 没有 @');
