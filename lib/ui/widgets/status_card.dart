@@ -96,6 +96,7 @@ class StatusCard extends StatelessWidget {
     this.translatedText,
     this.hiddenSuperTopicId,
     this.quietPress = false,
+    this.selectable = false,
   });
 
   final Status status;
@@ -151,6 +152,10 @@ class StatusCard extends StatelessWidget {
 
   /// 关闭卡片自身的按压块；扁平列表由外层统一画通栏高亮。
   final bool quietPress;
+
+  /// 正文进入文本选择模式（关闭「长按复制」时由调用方传入）。
+  /// 包在整张卡片外层，卡片 / 链接 / 图片这些更内层的手势仍优先。
+  final bool selectable;
 
   @override
   Widget build(BuildContext context) {
@@ -492,20 +497,22 @@ class StatusCard extends StatelessWidget {
         child: content,
       );
       // 扁平风格下没有卡片边框：选中 / 高亮改用左侧一道细主色线提示。
-      if (!accent) return surface;
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(
-              color: context.colorScheme.primary.withValues(alpha: 0.65),
-              width: 3,
-            ),
-          ),
-        ),
-        child: surface,
-      );
+      final card = !accent
+          ? surface
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(
+                    color: context.colorScheme.primary.withValues(alpha: 0.65),
+                    width: 3,
+                  ),
+                ),
+              ),
+              child: surface,
+            );
+      return selectable ? SelectionArea(child: card) : card;
     }
-    return HoboCard(
+    final card = HoboCard(
       onPressed: onOpen,
       onLongPress: onLongPress,
       padding: const EdgeInsets.all(16),
@@ -513,6 +520,7 @@ class StatusCard extends StatelessWidget {
       quietPress: quietPress,
       child: content,
     );
+    return selectable ? SelectionArea(child: card) : card;
   }
 }
 

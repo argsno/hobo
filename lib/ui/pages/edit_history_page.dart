@@ -290,9 +290,10 @@ class _VersionCard extends StatelessWidget {
       height: 1.44,
       color: scheme.onSurface,
     );
+    final allowLongPressCopy = longPressCopyEnabled(context);
 
-    return HoboCard(
-      onLongPress: copyable.isEmpty || !longPressCopyEnabled(context)
+    final card = HoboCard(
+      onLongPress: copyable.isEmpty || !allowLongPressCopy
           ? null
           : () => showHoboCopyDialog(context, copyable),
       child: Column(
@@ -376,6 +377,7 @@ class _VersionCard extends StatelessWidget {
         ],
       ),
     );
+    return allowLongPressCopy ? card : SelectionArea(child: card);
   }
 }
 

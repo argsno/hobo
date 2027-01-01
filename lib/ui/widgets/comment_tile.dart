@@ -39,6 +39,7 @@ class CommentTile extends StatelessWidget {
     this.showReplies = true,
     this.style = CommentStyle.card,
     this.spacing = 1,
+    this.selectable = false,
   });
 
   final Comment comment;
@@ -76,6 +77,10 @@ class CommentTile extends StatelessWidget {
   /// 所以拖到 160% 也不会把正文挤窄。
   final double spacing;
 
+  /// 正文进入文本选择模式（关闭「长按复制」时由调用方传入）。
+  /// 包在整条评论外层，楼中楼 / 用户 / 图片等内层手势仍优先。
+  final bool selectable;
+
   bool get _isAuthor => authorId.isNotEmpty && comment.user?.id == authorId;
 
   @override
@@ -93,7 +98,7 @@ class CommentTile extends StatelessWidget {
       fontSize: nested ? 14 : 15,
       color: context.colorScheme.onSurface,
     );
-    return Padding(
+    final card = Padding(
       padding: EdgeInsets.only(bottom: (nested ? 8 : 10) * spacing),
       child: HoboCard(
         fill: nested
@@ -135,6 +140,7 @@ class CommentTile extends StatelessWidget {
         ),
       ),
     );
+    return selectable ? SelectionArea(child: card) : card;
   }
 
   /// 融合样式：没有卡片底，头像、昵称、正文、时间与点赞顺排，楼中楼收成一条圆角横条。
@@ -159,7 +165,7 @@ class CommentTile extends StatelessWidget {
       height: 1.45,
       color: scheme.onSurface,
     );
-    return GestureDetector(
+    final tile = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onLongPress: onLongPress,
       child: Padding(
@@ -236,6 +242,7 @@ class CommentTile extends StatelessWidget {
         ),
       ),
     );
+    return selectable ? SelectionArea(child: tile) : tile;
   }
 
   Widget _avatar(BuildContext context, {double? size}) {
