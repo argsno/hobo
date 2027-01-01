@@ -419,12 +419,12 @@ void main() {
   });
 
   group('//@ 转发引用分行', () {
-    test('链接型 @、纯文本 @ 与多层链都另起一行，链接保持可点', () {
+    test('链接型 @、纯文本 @ 与多层链都另起一行并去掉 //，链接保持可点', () {
       final linked = parseWeiboHtml(
         "我的评价//<a href='/n/甲'>@甲</a>:同意",
       );
       final linkedOut = applyRepostChainLineBreaks(linked);
-      expect(_segmentsText(linkedOut), '我的评价\n//@甲:同意');
+      expect(_segmentsText(linkedOut), '我的评价\n@甲:同意');
       final linkedAt = linkedOut.whereType<WeiboLinkSegment>().toList();
       expect(linkedAt.single.text, '@甲');
       expect(linkedAt.single.url, '/n/甲');
@@ -432,21 +432,27 @@ void main() {
       final plain = parseWeiboHtml('我的评价//@乙:确实');
       expect(
         _segmentsText(applyRepostChainLineBreaks(plain)),
-        '我的评价\n//@乙:确实',
+        '我的评价\n@乙:确实',
       );
 
       final multi = parseWeiboHtml(
         "我的评价//<a href='/n/甲'>@甲</a>:同意//@乙:确实",
       );
       final multiOut = applyRepostChainLineBreaks(multi);
-      expect(_segmentsText(multiOut), '我的评价\n//@甲:同意\n//@乙:确实');
+      expect(_segmentsText(multiOut), '我的评价\n@甲:同意\n@乙:确实');
       expect(
         multiOut.whereType<WeiboLinkSegment>().map((s) => s.text).toList(),
         ['@甲', '@乙'],
       );
+
+      final plainMulti = parseWeiboHtml('我的评价//@甲:同意//@乙:确实');
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(plainMulti)),
+        '我的评价\n@甲:同意\n@乙:确实',
+      );
     });
 
-    test('URL 里的 // 与普通 // 不误伤，开头和已有换行不重复加', () {
+    test('URL 里的 // 与普通 // 不误伤，行首只去 // 不重复加换行', () {
       final url = parseWeiboHtml('看 https://example.com//@甲 这');
       expect(
         _segmentsText(applyRepostChainLineBreaks(url)),
@@ -460,21 +466,24 @@ void main() {
       );
 
       final start = parseWeiboHtml("//<a href='/n/甲'>@甲</a>:内容");
-      expect(
-        _segmentsText(applyRepostChainLineBreaks(start)),
-        '//@甲:内容',
-      );
+      expect(_segmentsText(applyRepostChainLineBreaks(start)), '@甲:内容');
 
       final already = parseWeiboHtml(
         "第一行\n//<a href='/n/甲'>@甲</a>:内容",
       );
       expect(
         _segmentsText(applyRepostChainLineBreaks(already)),
-        '第一行\n//@甲:内容',
+        '第一行\n@甲:内容',
+      );
+
+      final plainAlready = parseWeiboHtml('第一行\n//@乙:内容');
+      expect(
+        _segmentsText(applyRepostChainLineBreaks(plainAlready)),
+        '第一行\n@乙:内容',
       );
     });
 
-    testWidgets('关开关后正文不再给 //@ 插入换行', (tester) async {
+    testWidgets('关开关后保留 // 且不再分行，开启后分行去 //', (tester) async {
       settings.applyRepostChainLineBreaks(false);
       const status = Status(
         id: '4001',
@@ -499,7 +508,7 @@ void main() {
       final separated = tester.widget<WeiboText>(
         find.byType(WeiboText).first,
       );
-      expect(_segmentsText(separated.segments), '我的评价\n//@甲:同意');
+      expect(_segmentsText(separated.segments), '我的评价\n@甲:同意');
     });
   });
 

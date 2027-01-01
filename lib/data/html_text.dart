@@ -371,7 +371,7 @@ String _applyLineBreaksToText(
   required bool priorEndsWithNewline,
 }) {
   if (!text.contains('//')) return text;
-  final indices = <int>[];
+  final markers = <({int index, bool breakLine})>[];
   for (var i = 0; i + 1 < text.length; i++) {
     if (text.codeUnitAt(i) != 0x2F || text.codeUnitAt(i + 1) != 0x2F) {
       continue;
@@ -382,29 +382,28 @@ String _applyLineBreaksToText(
         followedByMention && i == text.length - 2;
     if (!followedByAt && !trailingBeforeMentionLink) continue;
     if (!_isRepostMarkerAt(text, i)) continue;
-    if (i == 0) {
-      if (!hasPriorContent || priorEndsWithNewline) continue;
-    } else if (text.codeUnitAt(i - 1) == 0x0A) {
-      continue;
-    }
-    indices.add(i);
+    final atLineStart = i == 0
+        ? (!hasPriorContent || priorEndsWithNewline)
+        : text.codeUnitAt(i - 1) == 0x0A;
+    markers.add((index: i, breakLine: !atLineStart));
   }
-  if (indices.isEmpty) return text;
+  if (markers.isEmpty) return text;
   final buffer = StringBuffer();
   var cursor = 0;
-  for (final index in indices) {
-    if (index < cursor) continue;
-    buffer.write(text.substring(cursor, index));
-    buffer.write('\n');
-    cursor = index;
+  for (final marker in markers) {
+    if (marker.index < cursor) continue;
+    buffer.write(text.substring(cursor, marker.index));
+    if (marker.breakLine) buffer.write('\n');
+    cursor = marker.index + 2;
   }
   buffer.write(text.substring(cursor));
   return buffer.toString();
 }
 
-/// 把正文里每个 `//@某人` 引用段挪到新行开头；只动纯文本片段与 `@` 链接前的
-/// `//`，不改 `@` 链接本身、表情、话题与其它链接。已是行首的不重复加换行，
-/// URL 里的 `//` 不误伤。
+/// 把正文里每个 `//@某人` 引用段挪到新行开头并去掉 `//`，只留 `@某人` 开头；
+/// 只动纯文本片段与 `@` 链接前的 `//`，不改 `@` 链接本身、表情、话题与其它
+/// 链接。已是行首的不重复加换行但仍去掉 `//`，URL 里的 `//` 与普通 `//`
+/// 不误伤。
 List<WeiboSegment> applyRepostChainLineBreaks(List<WeiboSegment> segments) {
   if (segments.isEmpty) return segments;
   final out = <WeiboSegment>[];
