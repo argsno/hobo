@@ -150,7 +150,7 @@ class StatusCard extends StatelessWidget {
   /// 当前上下文正在浏览的超话容器 ID（在超话详情页内传入，避免重复显示该超话标）。
   final String? hiddenSuperTopicId;
 
-  /// 关闭卡片自身的按压块；扁平列表由外层统一画通栏高亮。
+  /// 关闭卡片自身的按压缩放 / 按压色块（扁平列表与文本选择模式使用）。
   final bool quietPress;
 
   /// 正文进入文本选择模式（关闭「长按复制」时由调用方传入）。
@@ -493,7 +493,7 @@ class StatusCard extends StatelessWidget {
         fill: const Color(0x00000000),
         border: BorderSide.none,
         pressScale: 1,
-        quietPress: quietPress || flat,
+        quietPress: quietPress || flat || selectable,
         child: content,
       );
       // 扁平风格下没有卡片边框：选中 / 高亮改用左侧一道细主色线提示。
@@ -510,17 +510,17 @@ class StatusCard extends StatelessWidget {
               ),
               child: surface,
             );
-      return selectable ? SelectionArea(child: card) : card;
+      return selectable ? HoboSelectionArea(child: card) : card;
     }
     final card = HoboCard(
       onPressed: onOpen,
       onLongPress: onLongPress,
       padding: const EdgeInsets.all(16),
       selected: selected || highlighted,
-      quietPress: quietPress,
+      quietPress: quietPress || selectable,
       child: content,
     );
-    return selectable ? SelectionArea(child: card) : card;
+    return selectable ? HoboSelectionArea(child: card) : card;
   }
 }
 

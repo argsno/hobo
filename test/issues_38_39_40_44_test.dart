@@ -15,6 +15,7 @@ import 'package:hobo/ui/theme.dart';
 import 'package:hobo/ui/widgets/common.dart';
 import 'package:hobo/ui/widgets/feed_list.dart';
 import 'package:hobo/ui/widgets/glyphs.dart';
+import 'package:hobo/ui/widgets/press_scale.dart';
 import 'package:hobo/ui/widgets/status_card.dart';
 import 'package:prism_ui/hct/hct.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -181,7 +182,7 @@ void main() {
       );
     }
 
-    testWidgets('边距设置覆盖列表项左右留白并同步高亮出血宽度', (tester) async {
+    testWidgets('边距设置覆盖列表项左右留白，扁平卡片不再叠按压缩放/高亮', (tester) async {
       _phoneView(tester);
       settings
         ..applyStatusDisplayStyle(StatusDisplayStyle.flat)
@@ -197,13 +198,16 @@ void main() {
       final card = tester.getRect(find.byType(StatusCard).first);
       expect(card.left, closeTo(24, 0.2));
       expect(card.right, closeTo(412 - 24, 0.2));
-      final highlight = tester.getRect(
-        find.byKey(const ValueKey('flat-press-s1')),
-      );
-      expect(highlight.left, closeTo(0, 0.2));
-      expect(highlight.right, closeTo(412, 0.2));
 
-      // 扁平卡片关闭自己的圆角按压块，不再叠一层圆角高亮。
+      // 长按复制的卡片不画通栏高亮，也不挂卡片缩放动画。
+      expect(find.byKey(const ValueKey('flat-press-s1')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(StatusCard).first,
+          matching: find.byType(PressScale),
+        ),
+        findsNothing,
+      );
       final surface = tester.widgetList<PressSurface>(
         find.descendant(
           of: find.byType(StatusCard).first,
@@ -213,7 +217,7 @@ void main() {
       expect(surface.look, PressLook.none);
     });
 
-    testWidgets('长按 120ms 亮起通栏高亮，动作面板 Future 完成前保持，松开后收起', (
+    testWidgets('扁平列表长按不播放高亮/缩放动画，动作面板仍能触发', (
       tester,
     ) async {
       _phoneView(tester);
@@ -243,19 +247,26 @@ void main() {
       await tester.pump(const Duration(milliseconds: 650));
 
       expect(longPressed, isTrue, reason: '长按动作面板入口仍能触发');
-      AnimatedOpacity highlight() => tester.widget<AnimatedOpacity>(
-        find.byKey(const ValueKey('flat-press-s1')),
+      expect(find.byKey(const ValueKey('flat-press-s1')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(StatusCard).first,
+          matching: find.byType(PressScale),
+        ),
+        findsNothing,
       );
-      expect(highlight().opacity, 1);
+      final surface = tester.widgetList<PressSurface>(
+        find.descendant(
+          of: find.byType(StatusCard).first,
+          matching: find.byType(PressSurface),
+        ),
+      ).first;
+      expect(surface.look, PressLook.none);
 
       await gesture.up();
       await tester.pump(const Duration(milliseconds: 160));
-      expect(highlight().opacity, 1, reason: '动作面板还开着时高亮不能提前熄灭');
-
       gate.complete();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 160));
-      expect(highlight().opacity, 0);
+      await tester.pumpAndSettle();
     });
 
     testWidgets('卡片与扁平列表都用主题底色，扁平不再只靠一层高饱和容器色', (

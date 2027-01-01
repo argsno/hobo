@@ -296,6 +296,8 @@ class _VersionCard extends StatelessWidget {
       onLongPress: copyable.isEmpty || !allowLongPressCopy
           ? null
           : () => showHoboCopyDialog(context, copyable),
+      // 长按复制 / 文本选择两种模式都不播卡片按压缩放与高亮。
+      quietPress: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -377,7 +379,7 @@ class _VersionCard extends StatelessWidget {
         ],
       ),
     );
-    return allowLongPressCopy ? card : SelectionArea(child: card);
+    return allowLongPressCopy ? card : HoboSelectionArea(child: card);
   }
 }
 

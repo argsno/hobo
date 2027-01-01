@@ -70,7 +70,7 @@ class _CopyTextBody extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: SelectionArea(
+            child: HoboSelectionArea(
               child: SingleChildScrollView(
                 child: Text(
                   content,

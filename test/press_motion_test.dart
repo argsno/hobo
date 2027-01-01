@@ -181,8 +181,49 @@ void main() {
     });
   });
 
-  group('HoboCard 按压', () {
-    testWidgets('卡片在列表里滑动时不缩，按住才缩', (tester) async {
+  group('HoboCard 长按无动效', () {
+    testWidgets('带长按的卡片不挂 PressScale，也不显示水波纹/高亮', (tester) async {
+      var longPressed = 0;
+      await tester.pumpWidget(
+        _host(
+          HoboCard(
+            onPressed: () {},
+            onLongPress: () => longPressed++,
+            child: const SizedBox(width: 200, height: 100),
+          ),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(HoboCard),
+          matching: find.byType(PressScale),
+        ),
+        findsNothing,
+      );
+      final surface = tester.widget<PressSurface>(
+        find.descendant(
+          of: find.byType(HoboCard),
+          matching: find.byType(PressSurface),
+        ).first,
+      );
+      expect(surface.look, PressLook.none);
+      expect(surface.pressScale, 1);
+
+      final gesture = await tester.startGesture(_center);
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(longPressed, 1);
+      expect(
+        find.descendant(
+          of: find.byType(HoboCard),
+          matching: find.byType(Transform),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('长按 600ms 全程卡片不缩放', (tester) async {
       await tester.pumpWidget(
         _scrollingHost(
           HoboCard(
@@ -192,24 +233,34 @@ void main() {
           ),
         ),
       );
-      expect(_scaleOf(tester, HoboCard), 1);
-
-      final swipe = await tester.startGesture(const Offset(400, 150));
-      await tester.pump();
-      await swipe.moveBy(const Offset(0, -60));
-      await _settle(tester, 90);
-      expect(_scaleOf(tester, HoboCard), 1);
-      await swipe.up();
-      await _settle(tester, 140);
-      expect(_scaleOf(tester, HoboCard), 1);
+      final gesture = await tester.startGesture(const Offset(400, 150));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.descendant(
+          of: find.byType(HoboCard),
+          matching: find.byType(PressScale),
+        ),
+        findsNothing,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.descendant(
+          of: find.byType(HoboCard),
+          matching: find.byType(PressScale),
+        ),
+        findsNothing,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
     });
 
-    testWidgets('prism 按压面自己不再缩放', (tester) async {
+    testWidgets('quietPress 关闭缩放与按压色块，但普通点按仍触发', (tester) async {
+      var taps = 0;
       await tester.pumpWidget(
         _host(
           HoboCard(
-            onPressed: () {},
-            onLongPress: () {},
+            onPressed: () => taps++,
+            quietPress: true,
             child: const SizedBox(width: 200, height: 100),
           ),
         ),
@@ -220,7 +271,17 @@ void main() {
           matching: find.byType(PressSurface),
         ).first,
       );
-      expect(surface.pressScale, 1);
+      expect(surface.look, PressLook.none);
+      expect(
+        find.descendant(
+          of: find.byType(HoboCard),
+          matching: find.byType(PressScale),
+        ),
+        findsNothing,
+      );
+      await tester.tap(find.byType(HoboCard));
+      await tester.pumpAndSettle();
+      expect(taps, 1);
     });
   });
 

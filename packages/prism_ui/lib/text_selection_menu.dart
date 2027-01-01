@@ -20,6 +20,7 @@ class TextSelectionMenu extends StatefulWidget {
     required this.owner,
     required this.anchors,
     required this.buttonItems,
+    this.instant = false,
   });
 
   static Widget editableText(BuildContext context, EditableTextState state) {
@@ -71,18 +72,23 @@ class TextSelectionMenu extends StatefulWidget {
 
   static Widget selectableRegion(
     BuildContext context,
-    SelectableRegionState state,
-  ) {
+    SelectableRegionState state, {
+    bool instant = false,
+  }) {
     return TextSelectionMenu(
       owner: state.context,
       anchors: state.contextMenuAnchors,
       buttonItems: state.contextMenuButtonItems,
+      instant: instant,
     );
   }
 
   final BuildContext owner;
   final TextSelectionToolbarAnchors anchors;
   final List<ContextMenuButtonItem> buttonItems;
+
+  /// Skips the open / unfold transitions for selection opened by a long press.
+  final bool instant;
 
   @override
   State<TextSelectionMenu> createState() => _TextSelectionMenuState();
@@ -230,7 +236,7 @@ class _TextSelectionMenuState extends State<TextSelectionMenu> {
     }
     final route = _route = isDesktopPlatform
         ? _popupRoute(navigatorBox, items)
-        : _editMenuRoute(navigatorBox, items);
+        : _editMenuRoute(navigatorBox, items, instant: widget.instant);
     unawaited(navigator.push(route).whenComplete(() => _handlePopped(route)));
   }
 
@@ -252,8 +258,9 @@ class _TextSelectionMenuState extends State<TextSelectionMenu> {
 
   PopupRoute<void> _editMenuRoute(
     RenderBox navigatorBox,
-    List<PopupMenuItem> items,
-  ) {
+    List<PopupMenuItem> items, {
+    bool instant = false,
+  }) {
     _updateSelection();
     _items.value = items;
     return EditMenuRoute(
@@ -261,6 +268,7 @@ class _TextSelectionMenuState extends State<TextSelectionMenu> {
       elevated: ElevatedSurfaceTheme.isIn(widget.owner),
       items: _items,
       selection: _selection,
+      instant: instant,
     );
   }
 

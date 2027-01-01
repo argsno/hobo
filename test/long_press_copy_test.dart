@@ -14,7 +14,9 @@ import 'package:hobo/ui/pages/edit_history_page.dart';
 import 'package:hobo/ui/settings_index.dart';
 import 'package:hobo/ui/theme.dart';
 import 'package:hobo/ui/widgets/comment_tile.dart';
+import 'package:hobo/ui/widgets/common.dart';
 import 'package:hobo/ui/widgets/feed_list.dart';
+import 'package:hobo/ui/widgets/press_scale.dart';
 import 'package:hobo/ui/widgets/status_card.dart';
 import 'package:hobo/ui/widgets/weibo_text.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -262,5 +264,163 @@ void main() {
     expect(linked, '/n/小明');
     expect(opened, 0);
     controller.dispose();
+  });
+
+  testWidgets('长按复制开启时卡片/评论/编辑历史都不播放按压缩放与高亮', (tester) async {
+    var cardLongPress = 0;
+    var commentLongPress = 0;
+    const comment = Comment(
+      id: 'c-motion',
+      user: User(id: 'u1', name: '评论者'),
+      textHtml: '评论正文长按无动画',
+    );
+    await tester.pumpWidget(
+      host(
+        Center(
+          child: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StatusCard(
+                  status: _status,
+                  showActions: false,
+                  onLongPress: () => cardLongPress++,
+                ),
+                CommentTile(
+                  comment: comment,
+                  onLongPress: () => commentLongPress++,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(StatusCard),
+        matching: find.byType(PressScale),
+      ),
+      findsNothing,
+    );
+    // 评论卡本体不再挂 PressScale；剩下的 2 个是「赞 / 回复」独立按钮
+    // 自身的点按反馈，长按正文时不会触发。
+    expect(
+      find.descendant(
+        of: find.byType(CommentTile),
+        matching: find.byType(PressScale),
+      ),
+      findsNWidgets(2),
+    );
+    for (final type in [StatusCard, CommentTile]) {
+      final surface = tester
+          .widgetList<PressSurface>(
+            find.descendant(
+              of: find.byType(type),
+              matching: find.byType(PressSurface),
+            ),
+          )
+          .first;
+      expect(surface.look, PressLook.none, reason: '$type 长按卡片不画水波纹/高亮');
+      expect(surface.pressScale, 1);
+    }
+
+    await tester.longPress(find.byType(WeiboText).first);
+    await tester.pump();
+    expect(cardLongPress, 1);
+    await tester.longPress(find.byType(WeiboText).last);
+    await tester.pump();
+    expect(commentLongPress, 1);
+
+    await tester.pumpWidget(
+      host(EditHistoryPage(mid: 'm1', loader: _editLoader)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(EditHistoryPage),
+        matching: find.byType(PressScale),
+      ),
+      findsNothing,
+    );
+    final editSurface = tester
+        .widgetList<PressSurface>(
+          find.descendant(
+            of: find.byType(HoboCard).first,
+            matching: find.byType(PressSurface),
+          ),
+        )
+        .first;
+    expect(editSurface.look, PressLook.none);
+  });
+
+  testWidgets('文本选择模式同样无按压缩放，且不弹放大镜、菜单不做过渡动画', (tester) async {
+    settings.applyLongPressCopy(false);
+    const comment = Comment(
+      id: 'c-select-motion',
+      user: User(id: 'u1', name: '评论者'),
+      textHtml: '评论正文选择无动画',
+    );
+    await tester.pumpWidget(
+      host(
+        Center(
+          child: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const StatusCard(
+                  status: _status,
+                  showActions: false,
+                  selectable: true,
+                ),
+                CommentTile(comment: comment, selectable: true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(StatusCard),
+        matching: find.byType(PressScale),
+      ),
+      findsNothing,
+    );
+    // 评论卡本体不再挂 PressScale；剩下的 2 个是「赞 / 回复」独立按钮
+    // 自身的点按反馈，长按正文时不会触发。
+    expect(
+      find.descendant(
+        of: find.byType(CommentTile),
+        matching: find.byType(PressScale),
+      ),
+      findsNWidgets(2),
+    );
+    final areas = tester.widgetList<SelectionArea>(
+      find.byType(SelectionArea),
+    );
+    expect(areas, hasLength(2));
+    for (final area in areas) {
+      expect(
+        identical(
+          area.magnifierConfiguration,
+          hoboSelectionMagnifierConfiguration,
+        ),
+        isTrue,
+        reason: '长按选字不弹带缩放动画的放大镜',
+      );
+      expect(area.contextMenuBuilder, isNotNull);
+    }
+
+    await tester.longPress(find.byType(WeiboText).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextSelectionMenu), findsOneWidget);
+    expect(find.byType(TextLoupe), findsNothing);
   });
 }
