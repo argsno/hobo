@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -70,6 +71,27 @@ List<Pic> _viewImageTargets(Status status, String url) {
   if (linked != null) return [linked];
   if (status.pics.isNotEmpty) return status.pics;
   return status.retweeted?.pics ?? const [];
+}
+
+/// 卡片锚点：收起长正文时把滚动位置对回该卡片的顶部。
+class _StatusCardAnchor extends StatefulWidget {
+  const _StatusCardAnchor({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_StatusCardAnchor> createState() => _StatusCardAnchorState();
+}
+
+class _StatusCardAnchorState extends State<_StatusCardAnchor> {
+  final GlobalKey _key = GlobalKey();
+
+  BuildContext? get anchorContext => _key.currentContext;
+
+  @override
+  Widget build(BuildContext context) {
+    return KeyedSubtree(key: _key, child: widget.child);
+  }
 }
 
 /// 卡片级手动展开全文协调器：手动点行数折叠「展开全文」时，一次性懒拉该卡片内
@@ -167,7 +189,9 @@ class _StatusCardLongTextHostState extends State<_StatusCardLongTextHost> {
 
   @override
   Widget build(BuildContext context) {
-    return widget.builder(context, _longHtmlById, _expandAll);
+    return _StatusCardAnchor(
+      child: widget.builder(context, _longHtmlById, _expandAll),
+    );
   }
 }
 
@@ -931,6 +955,80 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
     return buffer.toString();
   }
 
+  double _collapseTopOverlay(BuildContext context) {
+    var inset = MediaQuery.maybePaddingOf(context)?.top ?? 0.0;
+    final topScope = context
+        .getInheritedWidgetOfExactType<TopInsetScope>()
+        ?.inset;
+    if (topScope != null && topScope > inset) inset = topScope;
+    final floating = context
+        .getInheritedWidgetOfExactType<FloatingBarScope>()
+        ?.inset;
+    if (floating != null && floating > inset) inset = floating;
+    return inset;
+  }
+
+  ({ScrollPosition position, double offset})? _captureCollapseAnchor() {
+    final anchorState = context
+        .findAncestorStateOfType<_StatusCardAnchorState>();
+    final targetContext = anchorState?.anchorContext ?? context;
+    final target = targetContext.findRenderObject();
+    if (target == null || !target.attached) return null;
+    ScrollableState? scrollable = Scrollable.maybeOf(targetContext);
+    while (scrollable != null) {
+      final direction = scrollable.axisDirection;
+      if (direction == AxisDirection.up || direction == AxisDirection.down) {
+        break;
+      }
+      scrollable = Scrollable.maybeOf(scrollable.context);
+    }
+    if (scrollable == null) return null;
+    final position = scrollable.position;
+    if (!position.hasPixels || !position.hasViewportDimension) return null;
+    final viewport = RenderAbstractViewport.maybeOf(target);
+    if (viewport == null) return null;
+    final reveal = viewport.getOffsetToReveal(target, 0.0).offset;
+    final overlay = _collapseTopOverlay(context);
+    return (position: position, offset: reveal - overlay);
+  }
+
+  void _jumpToCollapseAnchor(
+    ({ScrollPosition position, double offset}) anchor,
+  ) {
+    final position = anchor.position;
+    if (!position.hasContentDimensions ||
+        !position.hasPixels ||
+        !position.hasViewportDimension) {
+      return;
+    }
+    final target = anchor.offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if ((position.pixels - target).abs() < 0.5) return;
+    position.jumpTo(target);
+  }
+
+  void _toggleExpanded() {
+    final willExpand = !_expanded;
+    if (willExpand) {
+      setState(() => _expanded = true);
+      widget.onManualExpand?.call();
+      return;
+    }
+    // 收起前先记下卡片顶部的绝对滚动位置，并立刻定位过去；随后同一帧内
+    // 折叠正文高度，卡片顶部仍停在原处。帧末再按新的 maxScrollExtent 校正一次，
+    // 覆盖 sliver 列表高度骤变和列表末尾滚动范围变小的情况。
+    final anchor = _captureCollapseAnchor();
+    if (anchor != null) _jumpToCollapseAnchor(anchor);
+    setState(() => _expanded = false);
+    if (anchor != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _jumpToCollapseAnchor(anchor);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.collapsible) {
@@ -975,11 +1073,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
             ),
             if (overflows || _expanded)
               GestureDetector(
-                onTap: () {
-                  final willExpand = !_expanded;
-                  setState(() => _expanded = willExpand);
-                  if (willExpand) widget.onManualExpand?.call();
-                },
+                onTap: _toggleExpanded,
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 5, bottom: 2, right: 12),
