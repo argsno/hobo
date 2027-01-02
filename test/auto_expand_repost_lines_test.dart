@@ -65,6 +65,24 @@ class _DeferredLongTextRepo extends Repo {
   }
 }
 
+class _PerIdDeferredRepo extends Repo {
+  _PerIdDeferredRepo({
+    required super.store,
+    required super.settings,
+    required super.followTags,
+    required this.completers,
+  });
+
+  final Map<String, Completer<String?>> completers;
+  final List<String> requestedIds = [];
+
+  @override
+  Future<String?> longTextContent(String id) {
+    requestedIds.add(id);
+    return (completers[id] ??= Completer<String?>()).future;
+  }
+}
+
 String _segmentsText(List<WeiboSegment>? segments) {
   if (segments == null) return '';
   return segments
@@ -89,6 +107,25 @@ Color? _spanColorFor(InlineSpan root, String text) {
     }
     for (final child in span.children ?? const <InlineSpan>[]) {
       visit(child, color);
+      if (found != null) return;
+    }
+  }
+
+  visit(root, null);
+  return found;
+}
+
+TextStyle? _spanStyleFor(InlineSpan root, String text) {
+  TextStyle? found;
+  void visit(InlineSpan span, TextStyle? inherited) {
+    if (span is! TextSpan) return;
+    final effective = inherited?.merge(span.style) ?? span.style;
+    if (span.text == text) {
+      found = effective;
+      return;
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, effective);
       if (found != null) return;
     }
   }
@@ -1846,7 +1883,478 @@ void main() {
       block.dispose();
     });
   });
+
+  group('展开入口字号统一与展开过程连贯', () {
+    String longLines(String prefix, {int count = 24}) =>
+        List.generate(count, (i) => '$prefix第$i行').join('\n');
+
+    TextStyle expectedExpandStyle(BuildContext context) =>
+        AppTextStyle.footnote
+            .of(context, emphasized: true)
+            .copyWith(color: context.colorScheme.primary);
+
+    void expectExpandStyle(
+      TextStyle? style,
+      TextStyle expected, {
+      required String label,
+    }) {
+      expect(style?.fontSize, expected.fontSize, reason: '$label 字号');
+      expect(style?.fontWeight, expected.fontWeight, reason: '$label 字重');
+      expect(style?.color, expected.color, reason: '$label 颜色');
+    }
+
+    testWidgets('折叠按钮、正文内入口与正在加载全文使用同一字号字重颜色', (
+      tester,
+    ) async {
+      settings.applyAutoExpandText(false);
+      final full = longLines('完整');
+      final status = Status.from({
+        'id': 'styleEntry1',
+        'mid': 'styleEntry1',
+        'text': '${longLines('截断')}…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      final completer = Completer<String?>();
+      final repo = _DeferredLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        completer: completer,
+      );
+      await tester.pumpWidget(
+        host(
+          scrollCard(StatusCard(status: status, showActions: false)),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final context = tester.element(find.byType(WeiboText).first);
+      final expected = expectedExpandStyle(context);
+      final button = tester.widget<Text>(find.text('展开全文'));
+      expectExpandStyle(button.style, expected, label: '折叠按钮');
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expectExpandStyle(
+        _spanStyleFor(rich.text, '展开全文'),
+        expected,
+        label: '正文内展开入口',
+      );
+
+      await tester.tap(find.text('展开全文'));
+      await tester.pump();
+      final loading = tester.widget<Text>(find.text('正在加载全文…'));
+      expectExpandStyle(loading.style, expected, label: '正在加载全文');
+      // 等待全文期间保持折叠态。
+      expect(
+        tester.widget<WeiboText>(find.byType(WeiboText).first).maxLines,
+        10,
+      );
+      expect(find.text('收起'), findsNothing);
+
+      completer.complete('<p>${full.replaceAll('\n', '</p><p>')}</p>');
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载全文…'), findsNothing);
+      expect(find.text('收起'), findsOneWidget);
+      expect(
+        find.textContaining('完整第0行', findRichText: true),
+        findsOneWidget,
+      );
+      repo.dispose();
+    });
+
+    testWidgets('正文内入口缩小字号后行高与基线不跳', (tester) async {
+      settings.applyAutoExpandText(false);
+      const style = TextStyle(
+        fontSize: 16,
+        height: 1.42,
+        color: Color(0xFF111111),
+      );
+      const html = '第一行正文\n展开全文';
+      await tester.pumpWidget(
+        host(
+          SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              width: 380,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: const [
+                  WeiboText(
+                    key: ValueKey('plain-entry'),
+                    html: html,
+                    style: style,
+                    maxLines: 10,
+                  ),
+                  WeiboText(
+                    key: ValueKey('styled-entry'),
+                    html: html,
+                    style: style,
+                    maxLines: 10,
+                    highlightExpandAffordance: true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final plainSize = tester.getSize(
+        find.byKey(const ValueKey('plain-entry')),
+      );
+      final styledSize = tester.getSize(
+        find.byKey(const ValueKey('styled-entry')),
+      );
+      expect(styledSize.height, closeTo(plainSize.height, 0.01));
+      final plainRich = tester.widget<RichText>(
+        find.descendant(
+          of: find.byKey(const ValueKey('plain-entry')),
+          matching: find.byType(RichText),
+        ),
+      );
+      final styledRich = tester.widget<RichText>(
+        find.descendant(
+          of: find.byKey(const ValueKey('styled-entry')),
+          matching: find.byType(RichText),
+        ),
+      );
+      // 行高倍率按正文基准反算：13 号入口在 16 号正文里仍是同样的行高盒。
+      final affordance = _spanStyleFor(styledRich.text, '展开全文');
+      expect(affordance?.fontSize, 13);
+      expect(affordance?.height, closeTo(1.42 * 16 / 13, 0.0001));
+      TextPainter painterFor(RichText rich) => TextPainter(
+        text: rich.text,
+        textDirection: rich.textDirection ?? TextDirection.ltr,
+        textScaler: rich.textScaler,
+        textAlign: rich.textAlign,
+      )..layout(maxWidth: 380);
+      final plainPainter = painterFor(plainRich);
+      final styledPainter = painterFor(styledRich);
+      addTearDown(plainPainter.dispose);
+      addTearDown(styledPainter.dispose);
+      final plainLines = plainPainter.computeLineMetrics();
+      final styledLines = styledPainter.computeLineMetrics();
+      expect(styledLines.length, plainLines.length);
+      for (var i = 0; i < plainLines.length; i++) {
+        expect(
+          styledLines[i].baseline,
+          closeTo(plainLines[i].baseline, 0.01),
+          reason: '第 ${i + 1} 行基线',
+        );
+        expect(
+          styledLines[i].height,
+          closeTo(plainLines[i].height, 0.01),
+          reason: '第 ${i + 1} 行高',
+        );
+      }
+    });
+
+    testWidgets('转发块与详情页入口同样使用统一展开字号', (tester) async {
+      settings.applyAutoExpandText(false);
+      final status = Status.from({
+        'id': 'styleQuote1',
+        'mid': 'styleQuote1',
+        'text': '${longLines('转发块')}…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(
+          SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              width: 380,
+              child: RetweetBlock(status: status, onLink: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final quoteContext = tester.element(find.byType(WeiboText).first);
+      final expected = expectedExpandStyle(quoteContext);
+      expectExpandStyle(
+        tester.widget<Text>(find.text('展开全文')).style,
+        expected,
+        label: '转发块折叠按钮',
+      );
+      final quoteRich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expectExpandStyle(
+        _spanStyleFor(quoteRich.text, '展开全文'),
+        expected,
+        label: '转发块正文入口',
+      );
+
+      await tester.pumpWidget(
+        host(
+          scrollCard(
+            StatusCard(status: status, detail: true, showActions: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final detailContext = tester.element(find.byType(WeiboText).first);
+      final detailExpected = expectedExpandStyle(detailContext);
+      expect(find.text('展开全文'), findsNothing);
+      final detailRich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expectExpandStyle(
+        _spanStyleFor(detailRich.text, '展开全文'),
+        detailExpected,
+        label: '详情页正文入口',
+      );
+    });
+
+    testWidgets('手动展开先等所有层全文到齐，再一次性展开到最终高度', (
+      tester,
+    ) async {
+      settings.applyAutoExpandText(false);
+      final mainFull = longLines('主微博完整');
+      final quotedFull = longLines('原微博完整');
+      final status = Status.from({
+        'id': 'coherentMain',
+        'mid': 'coherentMain',
+        'text': '${longLines('主微博截断')}…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '转发者'},
+        'retweeted_status': {
+          'id': 'coherentQuote',
+          'mid': 'coherentQuote',
+          'text': '${longLines('原微博截断')}…全文',
+          'isLongText': true,
+          'user': {'id': 'u2', 'screen_name': '原作者'},
+        },
+      })!;
+      final completers = <String, Completer<String?>>{
+        'coherentMain': Completer<String?>(),
+        'coherentQuote': Completer<String?>(),
+      };
+      final repo = _PerIdDeferredRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        completers: completers,
+      );
+      await tester.pumpWidget(
+        host(
+          scrollCard(StatusCard(status: status, showActions: false)),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('展开全文').first);
+      await tester.pump();
+      expect(repo.requestedIds.toSet(), {'coherentMain', 'coherentQuote'});
+      expect(find.text('正在加载全文…'), findsOneWidget);
+      expect(find.text('收起'), findsNothing);
+      expect(
+        tester.widget<WeiboText>(find.byType(WeiboText).first).maxLines,
+        10,
+      );
+
+      // 只完成其中一层时仍保持折叠，不先摊开截断文本。
+      completers['coherentMain']!.complete(
+        '<p>${mainFull.replaceAll('\n', '</p><p>')}</p>',
+      );
+      await tester.pump();
+      expect(find.text('收起'), findsNothing);
+      expect(find.text('正在加载全文…'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<WeiboText>(find.byType(WeiboText))
+            .every((text) => text.maxLines < 100),
+        isTrue,
+      );
+
+      completers['coherentQuote']!.complete(
+        '<p>${quotedFull.replaceAll('\n', '</p><p>')}</p>',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载全文…'), findsNothing);
+      expect(find.text('收起'), findsNWidgets(2));
+      expect(
+        find.textContaining('主微博完整第0行', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('原微博完整第0行', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('主微博截断第0行', findRichText: true),
+        findsNothing,
+      );
+      repo.dispose();
+    });
+
+    testWidgets('手动展开拉取失败后展开到截断文本并保留正文入口', (tester) async {
+      settings.applyAutoExpandText(false);
+      final completer = Completer<String?>();
+      final repo = _DeferredLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        completer: completer,
+      );
+      final status = Status.from({
+        'id': 'coherentFail',
+        'mid': 'coherentFail',
+        'text': '${longLines('失败截断')}…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(
+          scrollCard(StatusCard(status: status, showActions: false)),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('展开全文'));
+      await tester.pump();
+      expect(find.text('正在加载全文…'), findsOneWidget);
+      expect(find.text('收起'), findsNothing);
+
+      completer.complete(null);
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载全文…'), findsNothing);
+      expect(find.text('收起'), findsOneWidget);
+      expect(
+        tester.widget<WeiboText>(find.byType(WeiboText).first).maxLines,
+        10000,
+      );
+      final context = tester.element(find.byType(WeiboText).first);
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expectExpandStyle(
+        _spanStyleFor(rich.text, '展开全文'),
+        expectedExpandStyle(context),
+        label: '失败后的正文入口',
+      );
+      repo.dispose();
+    });
+
+    testWidgets('自动展开等待全文时不显示截断正文，全文到达后再展示', (
+      tester,
+    ) async {
+      final completer = Completer<String?>();
+      final repo = _DeferredLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        completer: completer,
+      );
+      final status = Status.from({
+        'id': 'autoCoherent1',
+        'mid': 'autoCoherent1',
+        'text': '截断版正文…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status)), repo: repo),
+      );
+      await tester.pump();
+      expect(repo.requestedIds, ['autoCoherent1']);
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsNothing,
+      );
+      final loading = tester.widget<Text>(find.text('正在加载全文…'));
+      final context = tester.element(find.byType(StatusCard));
+      expectExpandStyle(
+        loading.style,
+        expectedExpandStyle(context),
+        label: '自动展开加载文案',
+      );
+
+      completer.complete('<p>自动展开完整正文</p>');
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载全文…'), findsNothing);
+      expect(
+        find.textContaining('自动展开完整正文', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('截断版正文', findRichText: true),
+        findsNothing,
+      );
+    });
+
+    testWidgets('自动展开拉取失败时回退到统一字样的截断正文', (tester) async {
+      final completer = Completer<String?>();
+      final repo = _DeferredLongTextRepo(
+        store: store,
+        settings: settings,
+        followTags: tags,
+        completer: completer,
+      );
+      final status = Status.from({
+        'id': 'autoCoherentFail',
+        'mid': 'autoCoherentFail',
+        'text': '截断版自动失败…全文',
+        'isLongText': true,
+        'user': {'id': 'u1', 'screen_name': '博主'},
+      })!;
+      await tester.pumpWidget(
+        host(scrollCard(StatusCard(status: status)), repo: repo),
+      );
+      await tester.pump();
+      expect(find.text('正在加载全文…'), findsOneWidget);
+      completer.complete(null);
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载全文…'), findsNothing);
+      expect(
+        find.textContaining('截断版自动失败', findRichText: true),
+        findsOneWidget,
+      );
+      final context = tester.element(find.byType(WeiboText).first);
+      final rich = tester.widget<RichText>(
+        find
+            .descendant(
+              of: find.byType(WeiboText).first,
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expectExpandStyle(
+        _spanStyleFor(rich.text, '展开全文'),
+        expectedExpandStyle(context),
+        label: '自动失败回退入口',
+      );
+    });
+  });
 }
+
 
 bool settingsIndexHasTitle(String title) =>
     settingsSearchIndex.any((entry) => entry.title == title);

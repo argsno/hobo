@@ -109,7 +109,7 @@ class _StatusCardLongTextHost extends StatefulWidget {
   final Widget Function(
     BuildContext context,
     Map<String, String> longHtmlById,
-    VoidCallback onManualExpand,
+    Future<void> Function() onManualExpand,
     Future<bool> Function(String id) onExpandId,
   ) builder;
 
@@ -122,6 +122,8 @@ class _StatusCardLongTextHostState extends State<_StatusCardLongTextHost> {
   Map<String, String> _longHtmlById = const {};
   final Set<String> _requestedIds = <String>{};
   final Map<String, Future<bool>> _pendingById = {};
+  final Map<String, String> _deferredHtml = {};
+  int _manualBatchDepth = 0;
 
   @override
   void didUpdateWidget(covariant _StatusCardLongTextHost oldWidget) {
@@ -131,6 +133,8 @@ class _StatusCardLongTextHostState extends State<_StatusCardLongTextHost> {
       _longHtmlById = const {};
       _requestedIds.clear();
       _pendingById.clear();
+      _deferredHtml.clear();
+      _manualBatchDepth = 0;
     }
   }
 
@@ -164,13 +168,31 @@ class _StatusCardLongTextHostState extends State<_StatusCardLongTextHost> {
     }
   }
 
-  void _expandAll() {
+  /// 卡片级手动展开：等本卡片所有截断层都返回后再统一提交全文，交由正文容器
+  /// 一次展开到最终高度；任何一层失败也只是保留截断文本，不阻塞其余层。
+  Future<void> _expandAll() async {
     if (!mounted) return;
     final repo = _maybeRepo();
     if (repo == null) return;
-    for (final id in _targetIds()) {
-      unawaited(_fetchId(repo, id));
+    final ids = _targetIds();
+    if (ids.isEmpty) return;
+    _manualBatchDepth++;
+    try {
+      await Future.wait(ids.map((id) => _fetchId(repo, id)));
+    } finally {
+      _manualBatchDepth--;
+      if (_manualBatchDepth == 0) _flushDeferredHtml();
     }
+  }
+
+  void _flushDeferredHtml() {
+    if (_deferredHtml.isEmpty) return;
+    final updates = Map<String, String>.from(_deferredHtml);
+    _deferredHtml.clear();
+    if (!mounted) return;
+    setState(() {
+      _longHtmlById = {..._longHtmlById, ...updates};
+    });
   }
 
   /// 点正文内某个展开入口时按需拉取该层全文；成功返回 true。
@@ -215,9 +237,13 @@ class _StatusCardLongTextHostState extends State<_StatusCardLongTextHost> {
       final content = await repo.longTextContent(id);
       if (!mounted) return false;
       if (content == null || content.trim().isEmpty) return false;
-      setState(() {
-        _longHtmlById = {..._longHtmlById, id: content};
-      });
+      if (_manualBatchDepth > 0) {
+        _deferredHtml[id] = content;
+      } else {
+        setState(() {
+          _longHtmlById = {..._longHtmlById, id: content};
+        });
+      }
       return true;
     } on Object {
       // 失败静默：保留截断版和该层展开入口。
@@ -748,7 +774,7 @@ class _StatusBody extends StatefulWidget {
   final bool isLongText;
   final List<Pic> existingPics;
   final Map<String, String>? longHtmlById;
-  final VoidCallback? onManualExpand;
+  final Future<void> Function()? onManualExpand;
   final Future<bool> Function(String id)? onExpandId;
 
   /// 无 id 纯文本展开入口回退时打开所属微博详情（主卡即本条，转发块即原博）。
@@ -768,6 +794,7 @@ class _StatusBody extends StatefulWidget {
 class _StatusBodyState extends State<_StatusBody> {
   String? _longHtml;
   String? _requestedId;
+  bool _autoFetchFailed = false;
   final Set<String> _loadingExpandIds = <String>{};
 
   @override
@@ -784,6 +811,7 @@ class _StatusBodyState extends State<_StatusBody> {
         oldWidget.isLongText != widget.isLongText) {
       _longHtml = null;
       _requestedId = null;
+      _autoFetchFailed = false;
       _loadingExpandIds.clear();
     }
     _scheduleLongTextFetch();
@@ -872,6 +900,7 @@ class _StatusBodyState extends State<_StatusBody> {
     final id = widget.statusId.trim();
     if (id.isEmpty || _requestedId == id) return;
     _requestedId = id;
+    _autoFetchFailed = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || _requestedId != id || widget.statusId.trim() != id) {
         return;
@@ -881,13 +910,22 @@ class _StatusBodyState extends State<_StatusBody> {
         return;
       }
       final repo = _maybeRepo();
-      if (repo == null) return;
+      if (repo == null) {
+        if (mounted) setState(() => _autoFetchFailed = true);
+        return;
+      }
       final content = await repo.longTextContent(id);
       if (!mounted || _requestedId != id || widget.statusId.trim() != id) {
         return;
       }
-      if (content == null || content.trim().isEmpty) return;
-      setState(() => _longHtml = content);
+      if (content == null || content.trim().isEmpty) {
+        setState(() => _autoFetchFailed = true);
+        return;
+      }
+      setState(() {
+        _longHtml = content;
+        _autoFetchFailed = false;
+      });
     });
   }
 
@@ -960,34 +998,56 @@ class _StatusBodyState extends State<_StatusBody> {
     final effectivePlain = useLong
         ? stripHtml(effectiveHtml)
         : widget.plainText;
+    final autoFetchPending =
+        widget.autoExpandText &&
+        widget.isLongText &&
+        widget.statusId.trim().isNotEmpty &&
+        !useLong &&
+        !_autoFetchFailed;
+    final highlightExpand =
+        (!widget.autoExpandText || _autoFetchFailed) &&
+        (widget.isLongText ||
+            segments.any(
+              (seg) =>
+                  seg is WeiboLinkSegment && isWeiboExpandLinkSegment(seg),
+            ));
+    final body = _CollapsibleWeiboText(
+      html: effectiveHtml,
+      segments: segments,
+      plainText: effectivePlain,
+      style: widget.style,
+      collapsedMaxLines: widget.collapsedMaxLines,
+      collapsible: widget.collapsible,
+      highlightExpandAffordance: highlightExpand,
+      onManualExpand: !widget.autoExpandText
+          ? widget.onManualExpand
+          : null,
+      expandWhenAvailable: hasManualExpandedText,
+      expandLoading: _loadingExpandIds.isNotEmpty,
+      onLink: widget.onLink,
+      onLinkSegment: widget.onLinkSegment,
+      onExpandTap: _handleExpandTap,
+    );
+    // 自动展开模式下全文到达前不展示截断正文：先放加载占位，全文就绪后
+    // 用平滑尺寸 + 淡入接上，避免先看到截断再整段换成全文的闪烁。
+    final content = autoFetchPending
+        ? _AutoLongTextPlaceholder(
+            key: const ValueKey('auto-long-loading'),
+            textScaler: MediaQuery.textScalerOf(context),
+            style: widget.style,
+          )
+        : widget.autoExpandText
+        ? _AutoLongTextReveal(
+            key: const ValueKey('auto-long-content'),
+            animate: useLong,
+            child: body,
+          )
+        : body;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _CollapsibleWeiboText(
-          html: effectiveHtml,
-          segments: segments,
-          plainText: effectivePlain,
-          style: widget.style,
-          collapsedMaxLines: widget.collapsedMaxLines,
-          collapsible: widget.collapsible,
-          highlightExpandAffordance:
-              !widget.autoExpandText &&
-              (widget.isLongText ||
-                  segments.any(
-                    (seg) =>
-                        seg is WeiboLinkSegment &&
-                        isWeiboExpandLinkSegment(seg),
-                  )),
-          onManualExpand: !widget.autoExpandText
-              ? widget.onManualExpand
-              : null,
-          expandWhenAvailable: hasManualExpandedText,
-          expandLoading: _loadingExpandIds.isNotEmpty,
-          onLink: widget.onLink,
-          onLinkSegment: widget.onLinkSegment,
-          onExpandTap: _handleExpandTap,
-        ),
-        if (inlinePics.isNotEmpty) ...[
+        content,
+        if (!autoFetchPending && inlinePics.isNotEmpty) ...[
           const SizedBox(height: 8),
           PicGrid(
             pics: inlinePics,
@@ -999,6 +1059,88 @@ class _StatusBodyState extends State<_StatusBody> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 自动展开全文尚未返回时的占位：不把截断文本先亮出来，保留一行加载提示。
+class _AutoLongTextPlaceholder extends StatelessWidget {
+  const _AutoLongTextPlaceholder({
+    super.key,
+    required this.textScaler,
+    required this.style,
+  });
+
+  final TextScaler textScaler;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final lineHeight =
+        textScaler.scale(style.fontSize ?? 16) * (style.height ?? 1.42);
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: lineHeight * 0.5),
+      child: Text('正在加载全文…', style: expandAffordanceTextStyle(context)),
+    );
+  }
+}
+
+/// 自动展开全文到达后淡入 + 平滑变高，避免内容/高度硬跳。
+class _AutoLongTextReveal extends StatefulWidget {
+  const _AutoLongTextReveal({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  State<_AutoLongTextReveal> createState() => _AutoLongTextRevealState();
+}
+
+class _AutoLongTextRevealState extends State<_AutoLongTextReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+    value: widget.animate ? 0 : 1,
+  );
+  late final Animation<double> _opacity = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOut,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) _controller.forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AutoLongTextReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate != oldWidget.animate) {
+      _controller.value = widget.animate ? 0 : 1;
+      if (widget.animate) _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.motionDuration(const Duration(milliseconds: 180));
+    return AnimatedSize(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: FadeTransition(opacity: _opacity, child: widget.child),
     );
   }
 }
@@ -1028,7 +1170,7 @@ class _CollapsibleWeiboText extends StatefulWidget {
   final int collapsedMaxLines;
   final bool collapsible;
   final bool highlightExpandAffordance;
-  final VoidCallback? onManualExpand;
+  final Future<void> Function()? onManualExpand;
 
   /// 手动展开全文拉回本层全文后自动展开行数折叠，避免拉回后仍停在折叠态。
   final bool expandWhenAvailable;
@@ -1045,6 +1187,7 @@ class _CollapsibleWeiboText extends StatefulWidget {
 
 class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
   bool _expanded = false;
+  bool _manualExpandPending = false;
 
   @override
   void initState() {
@@ -1055,7 +1198,9 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
   @override
   void didUpdateWidget(covariant _CollapsibleWeiboText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.expandWhenAvailable && widget.expandWhenAvailable) {
+    if (!_manualExpandPending &&
+        !oldWidget.expandWhenAvailable &&
+        widget.expandWhenAvailable) {
       _expanded = true;
     }
   }
@@ -1130,11 +1275,27 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
     position.jumpTo(target);
   }
 
-  void _toggleExpanded() {
+  Future<void> _toggleExpanded() async {
+    if (_manualExpandPending) return;
     final willExpand = !_expanded;
     if (willExpand) {
-      setState(() => _expanded = true);
-      widget.onManualExpand?.call();
+      final expand = widget.onManualExpand;
+      if (expand == null) {
+        setState(() => _expanded = true);
+        return;
+      }
+      // 先保持折叠态并显示加载文案，等全文（或失败）返回后一次展开到最终高度。
+      setState(() => _manualExpandPending = true);
+      try {
+        await expand();
+      } on Object {
+        // 拉取失败也要展开到截断文本，入口仍保留在正文里。
+      }
+      if (!mounted) return;
+      setState(() {
+        _manualExpandPending = false;
+        _expanded = true;
+      });
       return;
     }
     // 收起前先记下卡片顶部的绝对滚动位置，并立刻定位过去；随后同一帧内
@@ -1156,9 +1317,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
       padding: const EdgeInsets.only(top: 4, bottom: 2),
       child: Text(
         '正在加载全文…',
-        style: AppTextStyle.footnote
-            .of(context)
-            .copyWith(color: context.colorScheme.primary),
+        style: expandAffordanceTextStyle(context),
       ),
     );
   }
@@ -1179,7 +1338,8 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
             onLinkSegment: widget.onLinkSegment,
             onExpandTap: widget.onExpandTap,
           ),
-          if (widget.expandLoading) _expandLoadingIndicator(context),
+          if (widget.expandLoading || _manualExpandPending)
+            _expandLoadingIndicator(context),
         ],
       );
     }
@@ -1213,7 +1373,8 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
               onLinkSegment: widget.onLinkSegment,
               onExpandTap: widget.onExpandTap,
             ),
-            if (widget.expandLoading) _expandLoadingIndicator(context),
+            if (widget.expandLoading || _manualExpandPending)
+              _expandLoadingIndicator(context),
             if (overflows || _expanded)
               GestureDetector(
                 onTap: _toggleExpanded,
@@ -1222,9 +1383,7 @@ class _CollapsibleWeiboTextState extends State<_CollapsibleWeiboText> {
                   padding: const EdgeInsets.only(top: 5, bottom: 2, right: 12),
                   child: Text(
                     _expanded ? '收起' : '展开全文',
-                    style: AppTextStyle.footnote
-                        .of(context, emphasized: true)
-                        .copyWith(color: context.colorScheme.primary),
+                    style: expandAffordanceTextStyle(context),
                   ),
                 ),
               ),
@@ -3505,7 +3664,7 @@ class RetweetBlock extends StatelessWidget {
 
   /// 卡片级手动展开缓存的全文（按 status id）；为空时转发块自己维护。
   final Map<String, String>? longHtmlById;
-  final VoidCallback? onManualExpand;
+  final Future<void> Function()? onManualExpand;
   final Future<bool> Function(String id)? onExpandId;
 
   @override
@@ -3515,7 +3674,7 @@ class RetweetBlock extends StatelessWidget {
       return _buildBlock(
         context,
         parentMap,
-        onManualExpand ?? () {},
+        onManualExpand ?? () async {},
         onExpandId,
       );
     }
@@ -3530,7 +3689,7 @@ class RetweetBlock extends StatelessWidget {
   Widget _buildBlock(
     BuildContext context,
     Map<String, String> longHtmlById,
-    VoidCallback onManualExpand,
+    Future<void> Function() onManualExpand,
     Future<bool> Function(String id)? onExpandId,
   ) {
     final isM3 = context.isM3;

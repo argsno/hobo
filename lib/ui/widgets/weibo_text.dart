@@ -7,6 +7,14 @@ import '../../data/html_text.dart';
 import '../../data/image_disk_cache.dart';
 import 'glyphs.dart';
 
+/// 展开全文 / 收起 / 正在加载全文入口的统一文字样式。
+///
+/// 以卡片底部行数折叠按钮为基准：footnote 强调字重 + 主色。
+TextStyle expandAffordanceTextStyle(BuildContext context) =>
+    AppTextStyle.footnote
+        .of(context, emphasized: true)
+        .copyWith(color: context.colorScheme.primary);
+
 /// 微博正文的富文本：链接可点，`<img>` 表情按行高内联成图片。
 ///
 /// 识别器要手动释放，否则每次重建都会漏一批 GestureRecognizer。
@@ -57,7 +65,7 @@ class _WeiboTextState extends State<WeiboText> {
   TextStyle? _builtStyle;
   int? _builtMaxLines;
   Color? _builtLinkColor;
-  Color? _builtExpandColor;
+  TextStyle? _builtExpandStyle;
   bool? _builtTappable;
   bool? _builtHasExpandTap;
   bool? _builtHighlightExpandAffordance;
@@ -93,12 +101,23 @@ class _WeiboTextState extends State<WeiboText> {
   TextSpan _buildSpan(
     TextStyle style,
     Color linkColor,
-    Color expandColor,
+    TextStyle expandStyle,
     bool highlightExpandAffordance,
   ) {
     final base = MediaQuery.textScalerOf(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final fontSize = style.fontSize ?? 15;
+    // 展开入口用统一 footnote 字号，按正文基准行高反算行高倍率，
+    // 保证与正文同高的行盒和基线，不撑高/压缩所在行。
+    final inlineExpandStyle = expandStyle.copyWith(
+      height:
+          style.height != null &&
+              style.fontSize != null &&
+              expandStyle.fontSize != null
+          ? style.height! * style.fontSize! / expandStyle.fontSize!
+          : expandStyle.height,
+      leadingDistribution: TextLeadingDistribution.proportional,
+    );
     // 段间距空行占正文行高的约 45%，视觉上约半行，比整空行紧凑。
     final paragraphBreakHeight = (style.height ?? 1.2) * 0.45;
     final emojiSize = base.scale(fontSize) * 1.02;
@@ -144,9 +163,7 @@ class _WeiboTextState extends State<WeiboText> {
                       ? weiboExpandAffordanceDisplayText(split.suffix)
                       : split.suffix,
                   recognizer: suffixRecognizer,
-                  style: highlightExpandAffordance
-                      ? TextStyle(color: expandColor)
-                      : null,
+                  style: highlightExpandAffordance ? inlineExpandStyle : null,
                 ),
               );
               break;
@@ -161,7 +178,9 @@ class _WeiboTextState extends State<WeiboText> {
               widget.onLinkSegment != null ||
               interceptExpand;
           final isExpandLink = highlightExpandAffordance && isExpandEntry;
-          final color = isExpandLink ? expandColor : linkColor;
+          final color = isExpandLink
+              ? (expandStyle.color ?? linkColor)
+              : linkColor;
           final displayText = isExpandLink
               ? weiboExpandAffordanceDisplayText(text)
               : text;
@@ -200,7 +219,7 @@ class _WeiboTextState extends State<WeiboText> {
             TextSpan(
               text: displayText,
               recognizer: recognizer,
-              style: TextStyle(color: color),
+              style: isExpandLink ? inlineExpandStyle : TextStyle(color: color),
             ),
           );
         case WeiboEmojiSegment(:final alt, :final url):
@@ -241,7 +260,7 @@ class _WeiboTextState extends State<WeiboText> {
               color: context.colorScheme.onSurface,
             );
     final linkColor = widget.linkColor ?? context.colorScheme.primary;
-    final expandColor = context.colorScheme.primary;
+    final expandStyle = expandAffordanceTextStyle(context);
     final tappable = widget.onLink != null || widget.onLinkSegment != null;
     final hasExpandTap = widget.onExpandTap != null;
     if (_span == null ||
@@ -250,7 +269,7 @@ class _WeiboTextState extends State<WeiboText> {
         _builtStyle != baseStyle ||
         _builtMaxLines != widget.maxLines ||
         _builtLinkColor != linkColor ||
-        _builtExpandColor != expandColor ||
+        _builtExpandStyle != expandStyle ||
         _builtTappable != tappable ||
         _builtHasExpandTap != hasExpandTap ||
         _builtHighlightExpandAffordance != widget.highlightExpandAffordance) {
@@ -258,7 +277,7 @@ class _WeiboTextState extends State<WeiboText> {
       _span = _buildSpan(
         baseStyle,
         linkColor,
-        expandColor,
+        expandStyle,
         widget.highlightExpandAffordance,
       );
       _builtHtml = widget.html;
@@ -266,7 +285,7 @@ class _WeiboTextState extends State<WeiboText> {
       _builtStyle = baseStyle;
       _builtMaxLines = widget.maxLines;
       _builtLinkColor = linkColor;
-      _builtExpandColor = expandColor;
+      _builtExpandStyle = expandStyle;
       _builtTappable = tappable;
       _builtHasExpandTap = hasExpandTap;
       _builtHighlightExpandAffordance = widget.highlightExpandAffordance;
