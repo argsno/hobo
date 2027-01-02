@@ -379,8 +379,11 @@ bool isWeiboExpandLinkText(String text) =>
     weiboExpandLinkLabels.contains(text.trim());
 
 /// 是否接口截断长微博末尾自带的「展开 / 全文」链接。
+/// 除了 extend/longtext 接口链接，也识别文案是展开入口、目标为单条微博详情页的链接。
 bool isWeiboExpandLinkSegment(WeiboLinkSegment segment) =>
-    isWeiboExpandLinkText(segment.text) && isWeiboExpandLinkUrl(segment.url);
+    isWeiboExpandLinkText(segment.text) &&
+    (isWeiboExpandLinkUrl(segment.url) ||
+        weiboExpandEntryStatusId(segment.url) != null);
 
 /// 展开入口统一显示的文案，与行数折叠按钮的「展开全文」保持一致。
 ///
@@ -642,15 +645,15 @@ List<WeiboSegment> applyRepostChainLineBreaks(List<WeiboSegment> segments) {
 }
 
 /// 正文里可懒拉全文的截断层 id：来自 `statuses/extend?id=...` /
-/// `statuses/longtext?id=...` 链接里的 status id。纯文本「展开全文」没有对应
-/// id，不会出现在结果里，保持原样交给详情页。
+/// `statuses/longtext?id=...` 链接里的 status id，或展开文案链接指向的微博详情 id。
+/// 纯文本「展开全文」没有对应 id，不会出现在结果里，保持原样交给详情页。
 List<String> fetchableExpandLayerIds(List<WeiboSegment> segments) {
   if (segments.isEmpty) return const [];
   final ids = <String>[];
   final seen = <String>{};
   for (final seg in segments) {
     if (seg is! WeiboLinkSegment || !isWeiboExpandLinkSegment(seg)) continue;
-    final id = weiboExpandLinkStatusId(seg.url);
+    final id = weiboExpandEntryStatusId(seg.url);
     if (id != null && seen.add(id)) ids.add(id);
   }
   return List<String>.unmodifiable(ids);
@@ -834,7 +837,7 @@ List<WeiboSegment> replaceExpandLayersWithLongText(
   for (var i = 0; i < segments.length; i++) {
     final seg = segments[i];
     if (seg is! WeiboLinkSegment || !isWeiboExpandLinkSegment(seg)) continue;
-    final id = weiboExpandLinkStatusId(seg.url);
+    final id = weiboExpandEntryStatusId(seg.url);
     if (id == null) continue;
     final content = longHtmlById[id];
     if (content == null || content.trim().isEmpty) continue;
@@ -847,7 +850,7 @@ List<WeiboSegment> replaceExpandLayersWithLongText(
     if (target.index >= out.length) continue;
     final seg = out[target.index];
     if (seg is! WeiboLinkSegment || !isWeiboExpandLinkSegment(seg)) continue;
-    if (weiboExpandLinkStatusId(seg.url) != target.id) continue;
+    if (weiboExpandEntryStatusId(seg.url) != target.id) continue;
     final bodyStart = _expandLayerBodyStart(out, target.index);
     final replacement = parseWeiboHtml(target.content);
     out = _replaceExpandLayerRange(out, bodyStart, target.index, replacement);
