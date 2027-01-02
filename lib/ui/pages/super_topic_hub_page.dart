@@ -523,7 +523,7 @@ class _SuperTopicHubPageState extends State<SuperTopicHubPage>
   Widget build(BuildContext context) {
     // 详情页签到后返回列表页时自动同步按钮状态。
     context.select<Repo, int>((r) => r.superTopicCheckInVersion);
-    return PrismScaffold(
+    return HoboScaffold(
       bar: HoboAppBar(
         leading: const HoboBackButton(),
         title: SearchField(

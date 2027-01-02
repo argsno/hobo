@@ -587,8 +587,35 @@ class _SearchPageState extends State<SearchPage>
     final chromeHidden = widget.showBack
         ? false
         : context.select<ChromeController, bool>((c) => c.hidden);
+    final showTopBar = context.select<Settings, bool>((s) => s.showTopBar);
     final searchActive = _query.isNotEmpty || _draft.isNotEmpty;
     final leading = _buildBarLeading();
+    final hiddenSearchField = !showTopBar && (_searchOpen || searchActive);
+    final body = GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _searchOpen ? _collapseSearch : null,
+      child: _buildBody(),
+    );
+    final scaffoldBody = !showTopBar
+        ? Column(
+            children: [
+              if (hiddenSearchField)
+                SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 12, 4),
+                    child: Row(
+                      children: [
+                        if (leading != null) leading,
+                        Expanded(child: _buildSearchField()),
+                      ],
+                    ),
+                  ),
+                ),
+              Expanded(child: body),
+            ],
+          )
+        : body;
     return PopScope(
       // 有搜索词 / 草稿时，系统返回与点搜索框清空按钮一致：先回到搜索浏览页，
       // 而不是把整个搜索页弹回微博首页（issue #54）。没有输入时再真正返回。
@@ -600,7 +627,7 @@ class _SearchPageState extends State<SearchPage>
           _collapseSearch();
         }
       },
-      child: PrismScaffold(
+      child: HoboScaffold(
         bar: HoboAppBar(
           leading: leading,
           // 顶栏内容自己留了左右对称的 44dp 槽位（返回 / 搜索），标题铺满整条
@@ -635,10 +662,23 @@ class _SearchPageState extends State<SearchPage>
                 ),
         ),
         // 点内容区空白：清空输入并反向收缩（列表项、按钮自己的点击优先）。
-        body: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: _searchOpen ? _collapseSearch : null,
-          child: _buildBody(),
+        body: Stack(
+          children: [
+            Positioned.fill(child: scaffoldBody),
+            if (!showTopBar && !hiddenSearchField)
+              Positioned(
+                right: 16,
+                bottom: widget.showBack
+                    ? MediaQuery.paddingOf(context).bottom + 16
+                    : pageBottomInset(context),
+                child: FloatingActionButton.small(
+                  key: const ValueKey('discover-search-button'),
+                  onPressed: _expandSearch,
+                  tooltip: '搜索',
+                  icon: const GlyphIcon(Glyphs.search, size: 22),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -788,8 +828,14 @@ class _SearchPageState extends State<SearchPage>
 
   /// 顶栏实际高度是 [_toolbarHeight]，不能用 pageTopInset 的默认 72——
   /// 那多算出来的 16dp 正是发现页正文上方那块空白。
-  double _topInset(BuildContext context) =>
-      MediaQuery.paddingOf(context).top + _toolbarHeight + 8;
+  /// 关闭顶部栏后只避开状态栏；内联搜索框出现时由它自己占掉顶部空间。
+  double _topInset(BuildContext context) {
+    if (!showTopBarEnabled(context)) {
+      if (_searchOpen || _hasSearchText) return 8;
+      return MediaQuery.paddingOf(context).top + 8;
+    }
+    return MediaQuery.paddingOf(context).top + _toolbarHeight + 8;
+  }
 
   Widget _buildBody() {
     if (_query.isEmpty) {
@@ -810,7 +856,9 @@ class _SearchPageState extends State<SearchPage>
   }
 
   Widget _resultsFor(_SearchMode mode) {
-    final topInset = pageTopInset(context);
+    final topInset = showTopBarEnabled(context)
+        ? pageTopInset(context)
+        : _topInset(context);
     switch (mode) {
       case _SearchMode.feed:
         final feed = _feed;

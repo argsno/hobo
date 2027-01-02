@@ -1282,17 +1282,24 @@ class AboutPage extends StatelessWidget {
         ];
 
     if (isM3) {
-      return PrismScaffold(
+      final showTopBar = settings.showTopBar;
+      return HoboScaffold(
         bar: const _AboutZeroAppBar(),
         body: CustomScrollView(
           slivers: [
-            const M3CollapsingAppBarSliver(
-              title: '关于',
-              leading: HoboBackButton(),
-              size: M3AppBarSize.large,
-            ),
+            if (showTopBar)
+              const M3CollapsingAppBarSliver(
+                title: '关于',
+                leading: HoboBackButton(),
+                size: M3AppBarSize.large,
+              ),
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(0, 8, 0, pageBottomInset(context)),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                showTopBar ? 8 : MediaQuery.paddingOf(context).top + 8,
+                0,
+                pageBottomInset(context),
+              ),
               sliver: SliverList.list(children: items),
             ),
           ],

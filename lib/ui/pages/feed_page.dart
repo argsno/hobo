@@ -761,7 +761,8 @@ class _FeedPageState extends State<FeedPage>
       :nearbySignature,
       :nearbyLabel,
       :feedTabLayout,
-      :topBarButtons
+      :topBarButtons,
+      :showTopBar,
     ) = context.select<
       Settings,
       ({
@@ -771,6 +772,7 @@ class _FeedPageState extends State<FeedPage>
         String nearbyLabel,
         FeedTabLayout feedTabLayout,
         String topBarButtons,
+        bool showTopBar,
       })
     >(
       (s) => (
@@ -788,6 +790,7 @@ class _FeedPageState extends State<FeedPage>
         feedTabLayout: s.feedTabLayout,
         // 顶栏按钮配置也转成字符串签名，避免每次通知都因新 List 身份重建整棵信息流。
         topBarButtons: s.feedTopBarButtons.map((b) => b.key).join(','),
+        showTopBar: s.showTopBar,
       ),
     );
     if (_nearbySignature != null && _nearbySignature != nearbySignature) {
@@ -862,8 +865,9 @@ class _FeedPageState extends State<FeedPage>
     // 胶囊组可收缩以吸收窄屏空间，避免 Row 溢出出现黄黑条纹。
     // 顶栏与栏目胶囊/FilterChip 合成一整块：隐藏时一起滑走，不留遮罩盖在信息流上。
     // 折叠时栏目区收进顶栏胶囊，展开时原地出现在顶栏下方。
-    final headerHeight =
-        topPadding + toolbarHeight + (foldedTabs ? 0.0 : _tabsHeight);
+    final headerHeight = showTopBar
+        ? topPadding + toolbarHeight + (foldedTabs ? 0.0 : _tabsHeight)
+        : topPadding;
     final headerContent = Padding(
       padding: EdgeInsets.only(top: topPadding),
       child: Column(
@@ -1005,7 +1009,9 @@ class _FeedPageState extends State<FeedPage>
               duration: expandMotion,
               curve: Curves.easeOutCubic,
               padding: EdgeInsets.only(
-                top: foldedTabs && _foldedTabsExpanded ? _tabsHeight : 0,
+                top: showTopBar && foldedTabs && _foldedTabsExpanded
+                    ? _tabsHeight
+                    : 0,
               ),
               child: HoboPager(
                 controller: _pager,
@@ -1028,19 +1034,20 @@ class _FeedPageState extends State<FeedPage>
               ),
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: Selector<ChromeController, bool>(
-              selector: (_, chrome) => chrome.hidden,
-              child: headerBar,
-              builder: (_, hidden, child) => HoboSlideHidden(
-                hidden: hidden && topBarHidesOnScroll,
-                child: child!,
+          if (showTopBar)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Selector<ChromeController, bool>(
+                selector: (_, chrome) => chrome.hidden,
+                child: headerBar,
+                builder: (_, hidden, child) => HoboSlideHidden(
+                  hidden: hidden && topBarHidesOnScroll,
+                  child: child!,
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

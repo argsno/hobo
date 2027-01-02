@@ -522,6 +522,8 @@ class Settings extends ChangeNotifier {
   double _cornerScale = 1.0;
   bool _reduceMotion = false;
   bool _topBarGlassEdge = false;
+  /// 显示顶部栏：关闭后各页面顶部悬浮栏常驻隐藏，内容顶部回收。
+  bool _showTopBar = true;
   DockLayout _dockLayout = DockLayout.floating;
   bool _autoHideBars = true;
   bool _autoHideBottomBar = true;
@@ -827,6 +829,7 @@ class Settings extends ChangeNotifier {
     );
     _reduceMotion = _readBool('reduce_motion', false);
     _topBarGlassEdge = _readBool('top_bar_glass_edge', false);
+    _showTopBar = _readBool('show_top_bar', true);
     final dockLayoutIdx = _readIntOrNull('dock_layout');
     _dockLayout =
         dockLayoutIdx == null ||
@@ -1079,6 +1082,7 @@ class Settings extends ChangeNotifier {
   double get cornerScale => _cornerScale;
   bool get reduceMotion => _reduceMotion;
   bool get topBarGlassEdge => _topBarGlassEdge;
+  bool get showTopBar => _showTopBar;
   DockLayout get dockLayout => _dockLayout;
   bool get autoHideBars => _autoHideBars;
   bool get autoHideBottomBar => _autoHideBottomBar;
@@ -1485,6 +1489,13 @@ class Settings extends ChangeNotifier {
     if (_topBarGlassEdge == value) return;
     _topBarGlassEdge = value;
     _prefs.setBool('top_bar_glass_edge', value);
+    notifyListeners();
+  }
+
+  void applyShowTopBar(bool value) {
+    if (_showTopBar == value) return;
+    _showTopBar = value;
+    _prefs.setBool('show_top_bar', value);
     notifyListeners();
   }
 

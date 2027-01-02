@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../../data/super_topic.dart';
 import '../routes.dart';
@@ -217,6 +218,7 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
     final tabs = _tabs;
     final titleText = info?.title.isNotEmpty == true ? info!.title : '超话';
     final isM3 = context.isM3;
+    final showTopBar = context.select<Settings, bool>((s) => s.showTopBar);
     final showPrismTabBar =
         !isM3 && !(_loading && tabs.isEmpty) && !(_error != null && tabs.isEmpty);
     final body = _loading && tabs.isEmpty
@@ -263,7 +265,11 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
                   children: [
                     for (var i = 0; i < tabs.length; i++)
                       _mounted.contains(tabs[i].containerId)
-                          ? _pageFor(tabs[i], isM3: true)
+                          ? _pageFor(
+                              tabs[i],
+                              isM3: true,
+                              showTopBar: showTopBar,
+                            )
                           : const SizedBox.shrink(),
                   ],
                 ),
@@ -278,28 +284,33 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
             children: [
               for (var i = 0; i < tabs.length; i++)
                 _mounted.contains(tabs[i].containerId)
-                    ? _pageFor(tabs[i], isM3: false)
+                    ? _pageFor(
+                        tabs[i],
+                        isM3: false,
+                        showTopBar: showTopBar,
+                      )
                     : const SizedBox.shrink(),
             ],
           );
 
     if (isM3) {
-      return PrismScaffold(
+      return HoboScaffold(
         bar: const _SuperTopicZeroAppBar(),
         body: NestedScrollView(
           headerSliverBuilder: (_, _) => [
-            M3CollapsingAppBarSliver(
-              title: titleText,
-              leading: const HoboBackButton(),
-              size: M3AppBarSize.medium,
-              actions: [
-                IconButton(
-                  onPressed: _refreshCurrent,
-                  tooltip: '刷新',
-                  icon: const GlyphIcon(HoboGlyphs.refresh, size: 20),
-                ),
-              ],
-            ),
+            if (showTopBar)
+              M3CollapsingAppBarSliver(
+                title: titleText,
+                leading: const HoboBackButton(),
+                size: M3AppBarSize.medium,
+                actions: [
+                  IconButton(
+                    onPressed: _refreshCurrent,
+                    tooltip: '刷新',
+                    icon: const GlyphIcon(HoboGlyphs.refresh, size: 20),
+                  ),
+                ],
+              ),
           ],
           body: body,
         ),
@@ -340,13 +351,17 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
     );
   }
 
-  Widget _pageFor(SuperTopicTab tab, {required bool isM3}) {
+  Widget _pageFor(
+    SuperTopicTab tab, {
+    required bool isM3,
+    required bool showTopBar,
+  }) {
     final info = _info;
     final repo = context.read<Repo>();
     final checkedIn =
         info != null &&
         (info.checkedIn || repo.isSuperTopicCheckedInToday(info.containerId));
-    final topInset = isM3 ? 4.0 : pageTopInset(context);
+    final topInset = isM3 && showTopBar ? 4.0 : pageTopInset(context);
     return StatusList(
       controller: _feedFor(tab),
       hiddenSuperTopicId: widget.containerId,
