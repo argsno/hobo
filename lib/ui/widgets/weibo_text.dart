@@ -20,6 +20,7 @@ class WeiboText extends StatefulWidget {
     this.highlightExpandAffordance = false,
     this.onLink,
     this.onLinkSegment,
+    this.onExpandTap,
     this.linkColor,
     this.textAlign = TextAlign.start,
   });
@@ -38,6 +39,10 @@ class WeiboText extends StatefulWidget {
 
   /// 需要链接文字时用这个（「查看图片」要直接进看图页）；给了它就不再走 [onLink]。
   final void Function(String url, String text)? onLinkSegment;
+
+  /// 正文内「展开全文 / 展开 / 全文」入口：链接入口传原 url 与文案，
+  /// 末尾纯文本入口 url 为空。为空时这些入口按普通链接 / 纯文本处理。
+  final void Function(String url, String text)? onExpandTap;
   final Color? linkColor;
   final TextAlign textAlign;
 
@@ -54,6 +59,7 @@ class _WeiboTextState extends State<WeiboText> {
   Color? _builtLinkColor;
   Color? _builtExpandColor;
   bool? _builtTappable;
+  bool? _builtHasExpandTap;
   bool? _builtHighlightExpandAffordance;
   TextSpan? _span;
 
@@ -78,6 +84,10 @@ class _WeiboTextState extends State<WeiboText> {
       return;
     }
     widget.onLink?.call(url);
+  }
+
+  void _handleExpandTap(String url, String text) {
+    widget.onExpandTap?.call(url, text);
   }
 
   TextSpan _buildSpan(
@@ -116,16 +126,27 @@ class _WeiboTextState extends State<WeiboText> {
             ),
           );
         case WeiboTextSegment(:final text):
-          if (highlightExpandAffordance && i == trailingIndex) {
+          if (i == trailingIndex) {
             final split = splitTrailingExpandAffordance(text);
             if (split.suffix.isNotEmpty) {
               if (split.body.isNotEmpty) {
                 spans.add(TextSpan(text: split.body));
               }
+              TapGestureRecognizer? suffixRecognizer;
+              if (widget.onExpandTap != null) {
+                suffixRecognizer = TapGestureRecognizer()
+                  ..onTap = () => _handleExpandTap('', split.suffix);
+                _recognizers.add(suffixRecognizer);
+              }
               spans.add(
                 TextSpan(
-                  text: weiboExpandAffordanceDisplayText(split.suffix),
-                  style: TextStyle(color: expandColor),
+                  text: highlightExpandAffordance
+                      ? weiboExpandAffordanceDisplayText(split.suffix)
+                      : split.suffix,
+                  recognizer: suffixRecognizer,
+                  style: highlightExpandAffordance
+                      ? TextStyle(color: expandColor)
+                      : null,
                 ),
               );
               break;
@@ -133,10 +154,13 @@ class _WeiboTextState extends State<WeiboText> {
           }
           spans.add(TextSpan(text: text));
         case WeiboLinkSegment(:final text, :final url, :final isSuperTopic):
+          final isExpandEntry = isWeiboExpandLinkSegment(segment);
+          final interceptExpand = isExpandEntry && widget.onExpandTap != null;
           final tappable =
-              widget.onLink != null || widget.onLinkSegment != null;
-          final isExpandLink =
-              highlightExpandAffordance && isWeiboExpandLinkSegment(segment);
+              widget.onLink != null ||
+              widget.onLinkSegment != null ||
+              interceptExpand;
+          final isExpandLink = highlightExpandAffordance && isExpandEntry;
           final color = isExpandLink ? expandColor : linkColor;
           final displayText = isExpandLink
               ? weiboExpandAffordanceDisplayText(text)
@@ -167,7 +191,9 @@ class _WeiboTextState extends State<WeiboText> {
           TapGestureRecognizer? recognizer;
           if (tappable) {
             recognizer = TapGestureRecognizer()
-              ..onTap = () => _handleLinkTap(url, text);
+              ..onTap = () => interceptExpand
+                  ? _handleExpandTap(url, text)
+                  : _handleLinkTap(url, text);
             _recognizers.add(recognizer);
           }
           spans.add(
@@ -192,10 +218,8 @@ class _WeiboTextState extends State<WeiboText> {
                   width: emojiSize,
                   height: emojiSize,
                   gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => Text(
-                    alt,
-                    style: TextStyle(fontSize: fontSize),
-                  ),
+                  errorBuilder: (_, _, _) =>
+                      Text(alt, style: TextStyle(fontSize: fontSize)),
                 ),
               ),
             ),
@@ -209,14 +233,17 @@ class _WeiboTextState extends State<WeiboText> {
   Widget build(BuildContext context) {
     final baseStyle =
         widget.style ??
-        AppTextStyle.body.of(context).copyWith(
-          fontSize: 16,
-          height: 1.45,
-          color: context.colorScheme.onSurface,
-        );
+        AppTextStyle.body
+            .of(context)
+            .copyWith(
+              fontSize: 16,
+              height: 1.45,
+              color: context.colorScheme.onSurface,
+            );
     final linkColor = widget.linkColor ?? context.colorScheme.primary;
     final expandColor = context.colorScheme.primary;
     final tappable = widget.onLink != null || widget.onLinkSegment != null;
+    final hasExpandTap = widget.onExpandTap != null;
     if (_span == null ||
         _builtHtml != widget.html ||
         _builtSegments != widget.segments ||
@@ -225,6 +252,7 @@ class _WeiboTextState extends State<WeiboText> {
         _builtLinkColor != linkColor ||
         _builtExpandColor != expandColor ||
         _builtTappable != tappable ||
+        _builtHasExpandTap != hasExpandTap ||
         _builtHighlightExpandAffordance != widget.highlightExpandAffordance) {
       _disposeRecognizers();
       _span = _buildSpan(
@@ -240,6 +268,7 @@ class _WeiboTextState extends State<WeiboText> {
       _builtLinkColor = linkColor;
       _builtExpandColor = expandColor;
       _builtTappable = tappable;
+      _builtHasExpandTap = hasExpandTap;
       _builtHighlightExpandAffordance = widget.highlightExpandAffordance;
     }
     return Text.rich(

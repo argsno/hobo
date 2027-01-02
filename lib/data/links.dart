@@ -333,6 +333,17 @@ String? weiboExpandLinkStatusId(String raw) {
   return value;
 }
 
+/// 正文展开入口（「展开 / 全文 / 展开全文」）能定位到的微博 id：
+/// 优先取 `statuses/extend` / `statuses/longtext` 链接里的 id，
+/// 其次取指向单条微博详情页的链接里的 id。都取不到返回 null。
+String? weiboExpandEntryStatusId(String raw) {
+  final expandId = weiboExpandLinkStatusId(raw);
+  if (expandId != null) return expandId;
+  final unwrapped = unwrapSinaUrl(raw) ?? raw;
+  final resolved = resolveWeiboLink(unwrapped) ?? unwrapped;
+  return weiboStatusId(resolved);
+}
+
 /// `http://t.cn/xxxx` 这类短链，点击时先探测目标地址再决定进哪个页面。
 bool isWeiboShortLink(String raw) {
   final trimmed = raw.trim().toLowerCase();
