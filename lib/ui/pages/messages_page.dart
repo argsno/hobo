@@ -172,7 +172,7 @@ class _MessagesPageState extends State<MessagesPage>
       for (final (index, base) in _segments)
         (index, UnreadBadges.tabLabel(base, counts[index])),
     ];
-    return PrismScaffold(
+    return HoboScaffold(
       bar: HoboAppBar(
         // 四格胶囊要落在整条顶栏的正中：默认布局的「中间」被右侧刷新键挤掉一块，
         // 直接塞进去会整体偏左。

@@ -164,6 +164,7 @@ class _WebPageState extends State<WebPage> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+    final topBarVisible = showTopBarEnabled(context);
     return HoboPage(
       title: _title.isNotEmpty ? _title : widget.title,
       leading: const HoboBackButton(),
@@ -215,7 +216,9 @@ class _WebPageState extends State<WebPage> {
             Positioned(
               left: 0,
               right: 0,
-              top: MediaQuery.paddingOf(context).top + pageToolbarHeight - 2,
+              top: topBarVisible
+                  ? MediaQuery.paddingOf(context).top + pageToolbarHeight - 2
+                  : MediaQuery.paddingOf(context).top,
               child: LinearProgressIndicator(value: _progress / 100),
             ),
         ],

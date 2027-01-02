@@ -710,7 +710,7 @@ class _GuestMePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PrismScaffold(
+    return HoboScaffold(
       bar: HoboAppBar(
         title: Text(
           '我',

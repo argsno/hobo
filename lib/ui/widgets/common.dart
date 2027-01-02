@@ -771,6 +771,74 @@ class _HoboGlassFabSurfaceState extends State<_HoboGlassFabSurface> {
   }
 }
 
+/// 是否显示页面顶部栏：独立组件单测未挂 [Settings] 时按默认开启处理。
+///
+/// 在 build 中走 `context.select` 订阅变化（切换开关即时重建）；
+/// 测试断言等非 build 场景只读取当前值，避免 provider 的 build 外断言。
+bool showTopBarEnabled(BuildContext context) {
+  try {
+    if (context.owner?.debugBuilding ?? false) {
+      return context.select<Settings, bool>((settings) => settings.showTopBar);
+    }
+    return context.read<Settings>().showTopBar;
+  } on ProviderNotFoundException {
+    return true;
+  }
+}
+
+/// 顶部栏隐藏时占位的零高度 bar：保留 Scaffold 对状态栏高度的处理，但不再为顶栏留白。
+class HoboZeroBar extends StatelessWidget implements PreferredSizeWidget {
+  const HoboZeroBar({super.key});
+
+  @override
+  Size get preferredSize => Size.zero;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+/// 会根据「显示顶部栏」设置自动隐藏 [bar] 的页面骨架。
+class HoboScaffold extends StatelessWidget {
+  const HoboScaffold({
+    super.key,
+    required this.bar,
+    required this.body,
+    this.foot,
+    this.footHidden = false,
+    this.footInset = 0,
+    this.footActions,
+    this.floatingActionButton,
+    this.backgroundColor,
+    this.resizeToAvoidBottomInset,
+  });
+
+  final PreferredSizeWidget bar;
+  final Widget body;
+  final Widget? foot;
+  final bool footHidden;
+  final double footInset;
+  final Widget? footActions;
+  final Widget? floatingActionButton;
+  final Color? backgroundColor;
+  final bool? resizeToAvoidBottomInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final showTopBar = showTopBarEnabled(context);
+    return PrismScaffold(
+      bar: showTopBar ? bar : const HoboZeroBar(),
+      body: body,
+      foot: foot,
+      footHidden: footHidden,
+      footInset: footInset,
+      footActions: footActions,
+      floatingActionButton: floatingActionButton,
+      backgroundColor: backgroundColor,
+      resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+    );
+  }
+}
+
 /// 页面骨架：浮动标题栏 + 内容。内容自己处理顶部留白（见 [pageTopInset]）。
 class HoboPage extends StatelessWidget {
   const HoboPage({
@@ -810,7 +878,7 @@ class HoboPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PrismScaffold(
+    return HoboScaffold(
       backgroundColor: backgroundColor,
       resizeToAvoidBottomInset: resizeToAvoidBottomInset,
       bar: HoboAppBar(
@@ -952,8 +1020,13 @@ class HoboRemovableChip extends StatelessWidget {
   }
 }
 
-/// 页面内容顶部留白：浮动标题栏的高度。
-double pageTopInset(BuildContext context) => context.appBarInset + 8;
+/// 页面内容顶部留白：浮动标题栏的高度；关闭「显示顶部栏」后只避开状态栏。
+double pageTopInset(BuildContext context) {
+  if (!showTopBarEnabled(context)) {
+    return MediaQuery.paddingOf(context).top + 8;
+  }
+  return context.appBarInset + 8;
+}
 
 /// 底部导航占掉的高度：手机是悬浮底栏，平板是左侧侧栏（底部只剩手势条）。
 ///

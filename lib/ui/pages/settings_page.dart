@@ -294,18 +294,25 @@ class _SettingsPageState extends State<SettingsPage> {
     ];
 
     if (isM3) {
-      return PrismScaffold(
+      final showTopBar = settings.showTopBar;
+      return HoboScaffold(
         bar: const _ZeroAppBar(),
         body: CustomScrollView(
           slivers: [
-            M3CollapsingAppBarSliver(
-              title: '设置',
-              leading: const HoboBackButton(),
-              actions: searchActions,
-              size: M3AppBarSize.medium,
-            ),
+            if (showTopBar)
+              M3CollapsingAppBarSliver(
+                title: '设置',
+                leading: const HoboBackButton(),
+                actions: searchActions,
+                size: M3AppBarSize.medium,
+              ),
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(0, 8, 0, pageBottomInset(context)),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                showTopBar ? 8 : MediaQuery.paddingOf(context).top + 8,
+                0,
+                pageBottomInset(context),
+              ),
               sliver: SliverList.list(children: items),
             ),
           ],

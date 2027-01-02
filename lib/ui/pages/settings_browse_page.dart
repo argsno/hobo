@@ -340,6 +340,15 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
                 onPressed: () => _pickStatusDisplayStyle(settings),
               ),
               HoboRow(
+                title: '显示顶部栏',
+                subtitle: '关闭后各页面顶部悬浮栏常驻隐藏，内容顶部自动上移；搜索、历史与收藏仍可从发现页和设置进入',
+                leading: const GlyphIcon(SettingsGlyphs.layout, size: 20),
+                trailing: Switch(
+                  value: settings.showTopBar,
+                  onChanged: settings.applyShowTopBar,
+                ),
+              ),
+              HoboRow(
                 title: '顶栏固定按钮',
                 subtitle: settings.feedTopBarButtons.length ==
                         FeedTopBarButton.values.length

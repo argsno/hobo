@@ -92,6 +92,7 @@ String exportBackupJson({
     'corner_scale': settings.cornerScale,
     'reduce_motion': settings.reduceMotion,
     'top_bar_glass_edge': settings.topBarGlassEdge,
+    'show_top_bar': settings.showTopBar,
     'auto_hide_bars': settings.autoHideBars,
     'auto_hide_bottom_bar': settings.autoHideBottomBar,
     'keep_top_bar': settings.keepTopBar,
@@ -433,6 +434,8 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   if (reduceMotion != null) settings.applyReduceMotion(reduceMotion);
   final topBarGlassEdge = asBool('top_bar_glass_edge');
   if (topBarGlassEdge != null) settings.applyTopBarGlassEdge(topBarGlassEdge);
+  final showTopBar = asBool('show_top_bar');
+  if (showTopBar != null) settings.applyShowTopBar(showTopBar);
   final autoHideBars = asBool('auto_hide_bars');
   if (autoHideBars != null) settings.applyAutoHideBars(autoHideBars);
   final autoHideBottom = asBool('auto_hide_bottom_bar');

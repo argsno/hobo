@@ -57,7 +57,7 @@ class _UserSearchPageState extends State<UserSearchPage> {
   Widget build(BuildContext context) {
     final name = widget.user.name.isEmpty ? 'TA' : widget.user.name;
     final feed = _feed;
-    return PrismScaffold(
+    return HoboScaffold(
       bar: HoboAppBar(
         leading: const HoboBackButton(),
         title: SearchField(
