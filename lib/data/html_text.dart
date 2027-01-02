@@ -6,6 +6,7 @@ import 'dart:collection';
 
 import 'links.dart';
 import 'super_topic_id.dart';
+import 'weibo_emoji_urls.dart';
 
 sealed class WeiboSegment {
   const WeiboSegment();
@@ -69,6 +70,42 @@ final _urlSchemePrefix = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:$');
 const _parseCacheCapacity = 512;
 final LinkedHashMap<String, List<WeiboSegment>> _parseCache =
     LinkedHashMap<String, List<WeiboSegment>>();
+
+/// 已知表情短语与图片地址。内置全量默认表，解析时遇到真实接口里的表情图也会补充。
+final Map<String, String> _emojiUrlByPhrase = {
+  for (final entry in weiboEmojiUrls.entries)
+    entry.key: _canonicalEmojiUrl(entry.value),
+};
+final Map<String, String> _emojiPhraseByUrl = {
+  for (final entry in weiboEmojiUrls.entries)
+    _canonicalEmojiUrl(entry.value): entry.key,
+};
+final _emojiBracketToken = RegExp(r'\[[^\[\]\n]{1,16}\]');
+
+/// 把接口返回的表情表/已见过的表情图注册进解析表，后续纯文本 `[短语]` 或
+/// 缺少 src 的 `<img alt="[短语]">` 也能还原成表情图。
+void registerWeiboEmojiUrls(Map<String, String> urls) {
+  var changed = false;
+  for (final entry in urls.entries) {
+    if (_registerEmojiEntry(entry.key, entry.value)) changed = true;
+  }
+  if (changed) _parseCache.clear();
+}
+
+bool _registerEmojiEntry(String rawPhrase, String rawUrl) {
+  final phrase = _cleanText(rawPhrase).trim();
+  final url = _canonicalEmojiUrl(_cleanText(rawUrl).trim());
+  if (phrase.isEmpty || url.isEmpty) return false;
+  final oldUrl = _emojiUrlByPhrase[phrase];
+  final oldPhrase = _emojiPhraseByUrl[url];
+  if (oldUrl == url && oldPhrase == phrase) return false;
+  if (oldUrl != null && oldUrl != url) {
+    if (_emojiPhraseByUrl[oldUrl] == phrase) _emojiPhraseByUrl.remove(oldUrl);
+  }
+  _emojiUrlByPhrase[phrase] = url;
+  _emojiPhraseByUrl.putIfAbsent(url, () => phrase);
+  return true;
+}
 
 const _namedEntities = <String, String>{
   'amp': '&',
@@ -144,6 +181,34 @@ String _absoluteImageUrl(String url) {
   return 'https://wx1.sinaimg.cn/thumb150/$trimmed';
 }
 
+String _canonicalEmojiUrl(String url) {
+  final trimmed = url.trim();
+  if (trimmed.startsWith('//')) return 'https:$trimmed';
+  if (trimmed.startsWith('http://')) {
+    return 'https://${trimmed.substring('http://'.length)}';
+  }
+  return trimmed;
+}
+
+bool _isEmojiImageUrl(String url) {
+  final lower = url.toLowerCase();
+  return lower.contains('face.t.sinajs.cn') ||
+      lower.contains('face.sinaimg.cn') ||
+      lower.contains('/expression/') ||
+      lower.contains('/emoticon/');
+}
+
+String? _emojiPhraseFromAttr(String raw) {
+  final text = _cleanText(raw).trim();
+  if (text.isEmpty) return null;
+  if (text.length >= 3 && text.startsWith('[') && text.endsWith(']')) {
+    return text;
+  }
+  final bracketed = '[$text]';
+  if (_emojiUrlByPhrase.containsKey(bracketed)) return bracketed;
+  return null;
+}
+
 final _emailLead = RegExp(r'[A-Za-z0-9._%+-]$');
 
 /// HTML → 片段列表。链接里嵌套的标签会被压平成文字，链接本身保留可点。
@@ -182,12 +247,30 @@ List<WeiboSegment> parseWeiboHtml(String html) {
     }
   }
 
+  void appendPlainWithMentionsAndEmoji(String text) {
+    if (text.isEmpty) return;
+    var cursor = 0;
+    for (final match in _emojiBracketToken.allMatches(text)) {
+      final token = match.group(0)!;
+      final url = _emojiUrlByPhrase[token];
+      if (url == null || url.isEmpty) continue;
+      if (match.start > cursor) {
+        appendPlainWithMentions(text.substring(cursor, match.start));
+      }
+      segments.add(WeiboEmojiSegment(alt: token, url: url));
+      cursor = match.end;
+    }
+    if (cursor < text.length) {
+      appendPlainWithMentions(text.substring(cursor));
+    }
+  }
+
   void flush() {
     if (buffer.isEmpty) return;
     final text = _cleanText(buffer.toString());
     buffer.clear();
     if (text.isEmpty) return;
-    appendPlainWithMentions(text);
+    appendPlainWithMentionsAndEmoji(text);
   }
 
   for (final match in _token.allMatches(source)) {
@@ -200,7 +283,8 @@ List<WeiboSegment> parseWeiboHtml(String html) {
     final imageAttrs = match[3];
     if (anchorAttrs != null && anchorBody != null) {
       flush();
-      final url = decodeHtmlEntities(_attributesOf(anchorAttrs)['href'] ?? '').trim();
+      final url = decodeHtmlEntities(_attributesOf(anchorAttrs)['href'] ?? '')
+          .trim();
       final text = _cleanText(anchorBody.replaceAll(_tag, '')).trim();
       if (text.isEmpty) continue;
       if (url.isEmpty) {
@@ -208,7 +292,7 @@ List<WeiboSegment> parseWeiboHtml(String html) {
           final mentionName = text.substring(1).trim();
           segments.add(WeiboLinkSegment(text: text, url: '/n/$mentionName'));
         } else {
-          appendPlainWithMentions(text);
+          appendPlainWithMentionsAndEmoji(text);
         }
       } else {
         final unwrapped = unwrapSinaUrl(url) ?? url;
@@ -223,12 +307,36 @@ List<WeiboSegment> parseWeiboHtml(String html) {
     if (imageAttrs != null) {
       flush();
       final attrs = _attributesOf(imageAttrs);
-      final alt = _cleanText(attrs['alt'] ?? '').trim();
-      final url = _absoluteImageUrl(attrs['src'] ?? '');
-      if (alt.isNotEmpty && url.isNotEmpty) {
-        segments.add(WeiboEmojiSegment(alt: alt, url: url));
-      } else if (alt.isNotEmpty) {
-        segments.add(WeiboTextSegment(alt));
+      final rawAlt = _cleanText(attrs['alt'] ?? '').trim();
+      final rawTitle = _cleanText(attrs['title'] ?? '').trim();
+      var rawSrc = attrs['src'] ?? '';
+      if (rawSrc.trim().isEmpty) rawSrc = attrs['data-src'] ?? '';
+      if (rawSrc.trim().isEmpty) rawSrc = attrs['data-original'] ?? '';
+      final srcUrl = _absoluteImageUrl(rawSrc);
+      final canonicalSrc = _canonicalEmojiUrl(srcUrl);
+      var phrase =
+          _emojiPhraseFromAttr(rawAlt) ?? _emojiPhraseFromAttr(rawTitle);
+      phrase ??= canonicalSrc.isEmpty ? null : _emojiPhraseByUrl[canonicalSrc];
+      final resolvedUrl = srcUrl.isNotEmpty
+          ? srcUrl
+          : (phrase == null ? '' : _emojiUrlByPhrase[phrase] ?? '');
+      final looksEmoji = _isEmojiImageUrl(canonicalSrc);
+      if (phrase != null && resolvedUrl.isNotEmpty) {
+        if (_registerEmojiEntry(phrase, resolvedUrl)) _parseCache.clear();
+        segments.add(WeiboEmojiSegment(alt: phrase, url: resolvedUrl));
+      } else if (looksEmoji && resolvedUrl.isNotEmpty) {
+        final alt = rawAlt.isNotEmpty ? rawAlt : rawTitle;
+        if (alt.isNotEmpty) {
+          if (_registerEmojiEntry(alt, resolvedUrl)) _parseCache.clear();
+        }
+        segments.add(WeiboEmojiSegment(alt: alt, url: resolvedUrl));
+      } else if (rawAlt.isNotEmpty && resolvedUrl.isNotEmpty) {
+        // 兼容旧行为：普通内联图只要带 alt 仍按表情图渲染。
+        segments.add(WeiboEmojiSegment(alt: rawAlt, url: resolvedUrl));
+      } else if (phrase != null) {
+        segments.add(WeiboTextSegment(phrase));
+      } else if (rawAlt.isNotEmpty) {
+        segments.add(WeiboTextSegment(rawAlt));
       }
       continue;
     }
@@ -322,8 +430,7 @@ bool _isExpandAffordanceBoundary(int code) {
   final match = _trailingExpandLabel.firstMatch(text);
   if (match == null) return (body: text, suffix: '');
   final start = match.start;
-  if (start > 0 &&
-      !_isExpandAffordanceBoundary(text.codeUnitAt(start - 1))) {
+  if (start > 0 && !_isExpandAffordanceBoundary(text.codeUnitAt(start - 1))) {
     return (body: text, suffix: '');
   }
   return (body: text.substring(0, start), suffix: text.substring(start));
@@ -442,20 +549,15 @@ bool _isRepostMarkerAt(String text, int index) {
   return true;
 }
 
-List<int> _repostMarkerIndices(
-  String text, {
-  required bool followedByMention,
-}) {
+List<int> _repostMarkerIndices(String text, {required bool followedByMention}) {
   if (!text.contains('//')) return const [];
   final markers = <int>[];
   for (var i = 0; i + 1 < text.length; i++) {
     if (text.codeUnitAt(i) != 0x2F || text.codeUnitAt(i + 1) != 0x2F) {
       continue;
     }
-    final followedByAt =
-        i + 2 < text.length && text.codeUnitAt(i + 2) == 0x40;
-    final trailingBeforeMentionLink =
-        followedByMention && i == text.length - 2;
+    final followedByAt = i + 2 < text.length && text.codeUnitAt(i + 2) == 0x40;
+    final trailingBeforeMentionLink = followedByMention && i == text.length - 2;
     if (!followedByAt && !trailingBeforeMentionLink) continue;
     if (!_isRepostMarkerAt(text, i)) continue;
     markers.add(i);
@@ -861,9 +963,10 @@ splitEdgeSuperTopics(String html) {
 
   return (
     segments: List<WeiboSegment>.unmodifiable(body),
-    superTopics: List<({String containerId, String title, String url})>.unmodifiable(
-      extracted,
-    ),
+    superTopics:
+        List<({String containerId, String title, String url})>.unmodifiable(
+          extracted,
+        ),
   );
 }
 
