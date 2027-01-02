@@ -2,6 +2,7 @@
 library;
 
 import 'json.dart';
+import 'weibo_emoji_urls.dart';
 
 class WeiboEmoji {
   const WeiboEmoji(this.phrase, [this.url = '']);
@@ -46,15 +47,14 @@ const _fallbackUnicode = <String>[
 ];
 
 final List<EmojiSection> fallbackEmojiSections = [
-  EmojiSection('常用微博', [for (final p in _fallbackPhrases) WeiboEmoji(p)]),
+  EmojiSection('常用微博', [
+    for (final p in _fallbackPhrases) WeiboEmoji(p, weiboEmojiUrls[p] ?? ''),
+  ]),
   EmojiSection('Emoji', [for (final e in _fallbackUnicode) WeiboEmoji(e)]),
 ];
 
 List<EmojiSection> parseWeiboEmotions(Map<String, dynamic>? root) {
-  final zhCn = root
-      ?.obj('data')
-      ?.obj('emoticon')
-      ?.obj('ZH_CN');
+  final zhCn = root?.obj('data')?.obj('emoticon')?.obj('ZH_CN');
   if (zhCn == null) return const [];
   final sections = <EmojiSection>[];
   for (final entry in zhCn.entries) {
@@ -77,9 +77,7 @@ List<EmojiSection> parseWeiboEmotions(Map<String, dynamic>? root) {
     }
     if (items.isEmpty) continue;
     final label = entry.key.trim();
-    sections.add(
-      EmojiSection(label == 'PC热门表情' ? '热门' : label, items),
-    );
+    sections.add(EmojiSection(label == 'PC热门表情' ? '热门' : label, items));
   }
   if (sections.isNotEmpty) {
     sections.add(
